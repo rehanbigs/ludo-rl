@@ -1,0 +1,18 @@
+# Short run to check the pipeline end to end (a few minutes).
+name: quick
+features: v2
+arch: mlp_ln
+total_steps: 2_000_000
+num_envs: 32
+rollout_len: 256
+epochs: 4
+minibatches: 4
+entropy_decay_steps: 1_000_000
+phases:
+  - {until: 1_000_000, opponents: {heuristic: 0.7, random: 0.3}}
+  - {until: null, opponents: {heuristic: 0.5, selfplay: 0.5}}
+random_seat: true
+eval_every: 500_000
+eval_games: 200
+eval_opponents: [heuristic, random]
+save_every: 1_000_000

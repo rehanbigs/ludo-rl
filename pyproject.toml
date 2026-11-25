@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ludo-rl"
+version = "1.0.0"
+description = "Reinforcement learning (PPO) agents for two-player Ludo"
+readme = "README.md"
+requires-python = ">=3.10"
+# torch is deliberately NOT listed: use the CUDA build already installed in your
+# environment (developed on GGM_env: torch 2.13 nightly + CUDA 13.0, Python 3.10).
+# Listing it would let pip replace that build with a generic wheel.
+dependencies = ["numpy", "tqdm", "pyyaml"]
+
+[project.optional-dependencies]
+render = ["pygame", "imageio", "imageio-ffmpeg"]
+dev = ["pytest", "matplotlib"]
+
+[tool.setuptools.packages.find]
+include = ["ludo_rl*"]
+
+[tool.setuptools.package-data]
+ludo_rl = ["assets/*.png"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]  # run from the repo root without pip-installing the package

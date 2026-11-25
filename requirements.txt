@@ -1,0 +1,4 @@
+# Core (torch is NOT listed on purpose: use your existing CUDA build, see README)
+numpy
+tqdm
+pyyaml

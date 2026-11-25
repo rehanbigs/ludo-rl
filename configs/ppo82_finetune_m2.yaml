@@ -1,0 +1,23 @@
+# Recipe behind models/ppo82_finetuned_m2.pt (notebook cell 77, "finetuned_final").
+# Start from the league model and train only against the milestone2 bot.
+# Needs third_party/milestone2.so and Python 3.10.
+name: ppo82_finetune_m2
+features: v2
+arch: mlp_ln
+init_from: models/ppo82_league.pt
+total_steps: 20_000_000
+num_envs: 64
+rollout_len: 1024
+lr: 1.0e-4
+gamma: 0.995
+gae_lambda: 0.95
+epochs: 8
+entropy_start: 0.5
+entropy_end: 0.005
+entropy_decay_steps: 10_000_000
+phases:
+  - {until: null, opponents: {milestone2: 1.0}}
+eval_every: 3_276_800
+eval_games: 200
+eval_opponents: [milestone2, heuristic]
+save_every: 2_000_000

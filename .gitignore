@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ipynb_checkpoints/
+venv/
+.venv/
+
+# training output: keep it out of git, promote good checkpoints into models/
+runs/
+*.pth
+media/
+*.mp4
+
+# course-provided compiled opponent: not ours to redistribute
+third_party/*
+!third_party/README.md
+/constraints.txt
+
+# local working folders on the training machine
+legacy/
+results/
+logs/

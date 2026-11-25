@@ -1,0 +1,8 @@
+# Optional: rendering games to video, plotting metrics, running tests.
+# Install with the constraints file so pip cannot touch torch/numpy:
+#   pip install -r requirements-extra.txt -c constraints.txt
+pygame
+imageio
+imageio-ffmpeg
+matplotlib
+pytest
