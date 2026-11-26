@@ -8,6 +8,20 @@
   const DESTINATION = 56;
   const SAFE = new Set([0, 8, 13, 21, 25, 26, 34, 39, 47, 51, 52, 53, 54, 55, 56]);
 
+  // ------------------------------------------------------------------ dice
+  /** A fair die from the platform's cryptographic generator. Rejection sampling keeps every
+   *  face at exactly 1/6 (252 = 42 x 6, so values 252-255 are redrawn). Nothing else in the
+   *  program, the agents included, can see or influence it. */
+  function fairDie() {
+    const c = root.crypto;
+    if (c && c.getRandomValues) {
+      const b = new Uint8Array(1);
+      do c.getRandomValues(b); while (b[0] >= 252);
+      return 1 + (b[0] % 6);
+    }
+    return 1 + Math.floor(Math.random() * 6);
+  }
+
   // ------------------------------------------------------------------ rules
   function convertToOpponent(pos) {
     if (pos <= -1 || pos > 50 || pos === 25) return -2;
@@ -15,10 +29,13 @@
   }
 
   class Game {
-    /** @param {object} opts { rng, startTurn, rollProvider } */
+    /** @param {object} opts { rng, startTurn, rollProvider, onRoll }
+     *  rng: optional seeded generator for tests; by default dice come from fairDie().
+     *  onRoll(player, dice, forfeited): called for every roll, for dice statistics. */
     constructor(opts = {}) {
-      this.rng = opts.rng || Math.random;
+      this.die = opts.rng ? () => 1 + Math.floor(opts.rng() * 6) : fairDie;
       this.rollProvider = opts.rollProvider || null;
+      this.onRoll = opts.onRoll || null;
       this.pos = [[-1, -1, -1, -1], [-1, -1, -1, -1]];
       this.turn = opts.startTurn || 0;
       this.done = false;
@@ -30,11 +47,15 @@
       if (this.rollProvider) return this.rollProvider();
       const r = [];
       for (let i = 0; i < 3; i++) {
-        const v = 1 + Math.floor(this.rng() * 6);
+        const v = this.die();
         r.push(v);
         if (v !== 6) break;
-        if (r.length === 3) return []; // three sixes: the turn is lost
+        if (r.length === 3) {                       // three sixes: the turn is lost
+          if (this.onRoll) this.onRoll(this.turn, r, true);
+          return [];
+        }
       }
+      if (this.onRoll) this.onRoll(this.turn, r, false);
       return r;
     }
 
@@ -404,7 +425,7 @@
   }
 
   const api = {
-    DESTINATION, SAFE, Game, ENC_DIM, encode, applyMove, legalMask, MLP, PolicyAgent, ValueAgent,
+    DESTINATION, SAFE, Game, fairDie, ENC_DIM, encode, applyMove, legalMask, MLP, PolicyAgent, ValueAgent,
     HeuristicAgent, RandomAgent, makeAgent, viewOf, toAction, legalMoveIndices, moveInfo, ROLL_OUTCOMES,
   };
   root.LudoRL = api;

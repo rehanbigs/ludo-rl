@@ -17,7 +17,8 @@ that runs 16,384 games at once on one RTX 5060 Ti.
 
 Open [`web/index.html`](web/index.html) by double-clicking it. It runs offline:
 the rules and the networks are ported to JavaScript and tested against the
-Python code. Pick any of the trained agents as your opponent. A side panel
+Python code. Play against any of the trained agents, or watch two of them play
+each other. A side panel
 shows the probability the agent gives each legal move, its own estimate of its
 winning chance, and how that estimate moved over the game. Details in
 [`web/README.md`](web/README.md).

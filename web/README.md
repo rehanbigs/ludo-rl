@@ -10,8 +10,8 @@ short_description: Play Ludo against reinforcement-learning agents
 
 # Ludo RL in the browser
 
-Play two-player Ludo against the agents trained in this repository, and see how
-each one weighs its moves. Everything runs in the browser: the rules and the
+Play two-player Ludo against the agents trained in this repository, or watch two
+of them play each other, and see how each one weighs its moves. Everything runs in the browser: the rules and the
 neural networks are ported to JavaScript, and no server is needed.
 
 ## Play
@@ -24,6 +24,31 @@ Open `index.html` by double-clicking it. It works offline.
   rules require.
 - Choose the opponent on the left. The percentage is its win rate against
   Milestone 2, the course's reference bot, over 2,000 games.
+- **Agent vs agent**: switch the mode to watch two agents play each other. Pick
+  Red or Yellow above the list, then click the model for that colour. Pause and
+  resume with the main button or Space; Fastest pace finishes a game in about a
+  minute.
+
+## Are the dice fair?
+
+Yes. Every die, yours and the agent's, comes from one function (`fairDie` in
+`js/ludo.js`): the browser's cryptographic generator with rejection sampling, so
+each face is exactly 1/6. The agents only receive the board and the dice already
+rolled; their only output is which move to make. The page counts every die each
+side rolls under "This session".
+
+Measured by `tests/dice.test.js`:
+
+| | Dice | Sixes | Average |
+|---|---|---|---|
+| The die alone | 600,000 | 16.6% | 3.500 |
+| PPO final, over 400 games vs the heuristic bot | 35,234 | 16.6% | 3.485 |
+| Its opponent in those games | 34,026 | 17.0% | 3.504 |
+
+No difference between the sides (chi-square 3.65 on 5 degrees of freedom; 11.07
+would be significant). The agent won 77.5% of those games with slightly worse
+dice. Split by result instead of by side, winners rolled more sixes (17.6%
+against 15.9%): whoever wins tends to look lucky, and the agent wins most games.
 
 ## Opponents
 
@@ -71,6 +96,7 @@ python scripts/export_web.py
 ```bash
 node web/tests/parity.test.js   # JS engine and networks match the Python code
 node web/tests/games.test.js    # full games for every opponent: legal moves, timing
+node web/tests/dice.test.js     # the die is uniform and both sides get the same dice
 ```
 
 The parity test replays 40 recorded games move by move with the same dice, and
