@@ -433,12 +433,12 @@ def train(cfg: Config) -> Path:
             pbar.write(f"[{learner_steps / 1e6:7.1f}M learner steps] vs heuristic {100 * rec['eval/heuristic']:.1f}% | "
                        f"vs random {100 * rec['eval/random']:.1f}% | expl.var {stats['explained_var']:.2f} | "
                        f"kl {stats['kl']:.4f} | {rec['learner_sps']:,} learner steps/s")
-            meta = {"learner_steps": learner_steps, "config": cfg.name, "eval_heuristic_gpu": rec["eval/heuristic"]}
+            meta = {"learner_steps": learner_steps, "config": cfg.name, "shaping": cfg.shaping, "eval_heuristic_gpu": rec["eval/heuristic"]}
             if rec["eval/heuristic"] > best:
                 best = rec["eval/heuristic"]
                 save(run / "best.pt", model, meta)
             save(run / f"step_{learner_steps // 1_000_000:05d}M.pt", model, meta)
-        save(run / "latest.pt", model, {"learner_steps": learner_steps, "config": cfg.name})
+        save(run / "latest.pt", model, {"learner_steps": learner_steps, "config": cfg.name, "shaping": cfg.shaping})
         log.write(json.dumps(rec) + "\n")
         log.flush()
         pbar.update(T * N)

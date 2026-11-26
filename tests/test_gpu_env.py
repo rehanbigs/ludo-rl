@@ -120,3 +120,59 @@ def test_rollout_credit_assignment_terminal_only_without_shaping():
     # every env has at most one incomplete (truncated) learner transition, at its end
     incomplete = buf["valid"] & ~complete
     assert int(incomplete.sum(0).max()) <= 1
+
+
+def test_expectimax_policy_plays_legally_and_roll_probs_sum_to_one():
+    from ludo_rl.search import ROLL_PROB, ExpectimaxPolicy
+
+    assert abs(float(ROLL_PROB.sum()) - 1) < 1e-9
+    random.seed(2)
+    torch.manual_seed(2)
+    pol = ExpectimaxPolicy(AfterstateActorCritic(32, 1))
+
+    class Check:
+        name = "check"
+
+        def get_action(self, s, space):
+            a = pol.get_action(s, space)
+            assert (a is None and not space) or a in space
+            return a
+
+    for _ in range(5):
+        play_game(Check(), HeuristicPolicy())
+        play_game(RandomPolicy(), Check())
+
+
+def test_td_targets_sign_flip_and_terminal():
+    from ludo_rl.train_td import td_targets
+
+    # one env, moves by players 0,0,1,0(wins); lambda=1 -> pure outcome from each mover's view
+    T = 4
+    buf = {"val": torch.zeros(T, 1), "valid": torch.ones(T, 1, dtype=torch.bool),
+           "term": torch.tensor([[False], [False], [False], [True]]),
+           "mover": torch.tensor([[0], [0], [1], [0]])}
+    G, train = td_targets(buf, 1.0)
+    assert G.flatten().tolist() == [1.0, 1.0, -1.0, 1.0]
+    assert train.flatten().tolist() == [True, True, True, False]
+
+
+def test_td_trainer_smoke_and_value_players(tmp_path):
+    from ludo_rl.search import ValuePolicy
+    from ludo_rl.train_td import Config as TDConfig, train as td_train
+
+    cfg = TDConfig(name="td", runs_dir=str(tmp_path), device="cpu", amp=False, hidden=32, layers=1,
+                   num_envs=16, rollout_len=16, total_steps=16 * 16 * 3, minibatch_size=64, eval_every=2, eval_games=16)
+    run = td_train(cfg)
+    for search in (False, True):
+        pol = ValuePolicy.load(run / "best.pt", search=search)
+
+        class Check:
+            name = "check"
+
+            def get_action(self, s, space):
+                a = pol.get_action(s, space)
+                assert (a is None and not space) or a in space
+                return a
+
+        play_game(Check(), HeuristicPolicy())
+        play_game(RandomPolicy(), Check())

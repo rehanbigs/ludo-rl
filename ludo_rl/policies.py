@@ -6,6 +6,7 @@
 * ``heuristic``              hand-written rule scorer (baseline used in training)
 * ``milestone2``             the course's compiled reference bot (third_party/, not in git)
 * ``path/to/model.pt``       a trained PPO checkpoint (see ludo_rl.checkpoint)
+* ``search:path/to/model.pt`` an afterstate checkpoint played with expectimax search
 """
 
 from __future__ import annotations
@@ -174,12 +175,22 @@ def make_policy(spec: str, greedy: bool = False, device: str = "cpu", norm: str 
         return HeuristicPolicy()
     if key in ("milestone2", "m2"):
         return load_milestone2()
+    if spec.startswith("search:"):
+        from ludo_rl.search import ExpectimaxPolicy, ValuePolicy
+
+        path = spec[len("search:"):]
+        kind = torch.load(path, map_location="cpu", weights_only=False).get("kind")
+        return ValuePolicy.load(path, search=True) if kind == "afterstate_value" else ExpectimaxPolicy.load(path)
     if Path(spec).exists():
         ckpt = torch.load(spec, map_location="cpu", weights_only=False)
         if isinstance(ckpt, dict) and ckpt.get("kind") == "afterstate":
             from ludo_rl.afterstate import AfterstatePolicy
 
             return AfterstatePolicy.load(spec, greedy=greedy)
+        if isinstance(ckpt, dict) and ckpt.get("kind") == "afterstate_value":
+            from ludo_rl.search import ValuePolicy
+
+            return ValuePolicy.load(spec)
         return PPOPolicy(spec, greedy=greedy, device=device, norm=norm)
     raise ValueError(f"unknown policy {spec!r}: use random|heuristic|milestone2|<checkpoint path>")
 

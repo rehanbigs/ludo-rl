@@ -1,0 +1,16 @@
+# TD(lambda) afterstate value learning with self-play (ludo_rl.train_td).
+name: td_gpu
+hidden: 256
+layers: 2
+total_steps: 1_000_000_000   # env ticks (~90% are moves, every move is a sample)
+num_envs: 16384
+rollout_len: 32
+lr: 5.0e-4
+lr_final_frac: 0.1
+td_lambda: 0.8
+epochs: 2
+minibatch_size: 32768
+eps_start: 0.05
+eps_end: 0.005
+eval_every: 25
+eval_games: 16384
