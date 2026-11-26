@@ -22,3 +22,4 @@ legacy/
 results/
 logs/
 /supervise.list
+.playwright-mcp/

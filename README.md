@@ -7,10 +7,20 @@ that runs 16,384 games at once on one RTX 5060 Ti.
 
 <img src="docs/img/board.png" width="320" alt="A game in progress: red pieces, played by the agent, against yellow pieces, played by the heuristic bot">
 
+- [Play in the browser](#play-in-the-browser)
 - [Results](#results)
 - [How the agent was trained](#how-the-agent-was-trained)
 - [Setup](#setup) and [usage](#usage)
 - [What changed from the notebook version](#what-changed-from-the-notebook-version)
+
+## Play in the browser
+
+Open [`web/index.html`](web/index.html) by double-clicking it. It runs offline:
+the rules and the networks are ported to JavaScript and tested against the
+Python code. Pick any of the trained agents as your opponent. A side panel
+shows the probability the agent gives each legal move, its own estimate of its
+winning chance, and how that estimate moved over the game. Details in
+[`web/README.md`](web/README.md).
 
 ## Results
 

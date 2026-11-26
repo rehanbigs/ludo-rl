@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ludo RL · play against a trained agent</title>
+  <meta name="description" content="Play two-player Ludo against reinforcement-learning agents and see how each one weighs its moves">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Ccircle cx='10' cy='10' r='8' fill='%23c4412f'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Game settings">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/></svg>
+        <span class="brand-name">Ludo RL</span>
+      </div>
+
+      <section class="group">
+        <div class="group-head">
+          <h2>Opponent</h2>
+          <span class="meta">vs Milestone 2</span>
+        </div>
+        <div class="opponents" id="opponents" role="radiogroup" aria-label="Opponent"></div>
+      </section>
+
+      <section class="group">
+        <h2>Who starts</h2>
+        <div class="segmented" id="starter" role="radiogroup" aria-label="Who starts">
+          <button role="radio" data-value="human">You</button>
+          <button role="radio" data-value="agent">Agent</button>
+          <button role="radio" data-value="random">Random</button>
+        </div>
+      </section>
+
+      <section class="group" id="style-group">
+        <h2>Agent picks</h2>
+        <div class="segmented" id="style" role="radiogroup" aria-label="How the agent picks its move">
+          <button role="radio" data-value="greedy">Its top move</button>
+          <button role="radio" data-value="sample">Like in training</button>
+        </div>
+      </section>
+
+      <section class="group">
+        <h2>Pace</h2>
+        <div class="segmented" id="pace" role="radiogroup" aria-label="Animation pace">
+          <button role="radio" data-value="normal">Normal</button>
+          <button role="radio" data-value="fast">Fast</button>
+        </div>
+      </section>
+
+      <section class="group score" aria-label="This session">
+        <h2>This session</h2>
+        <div class="score-row">
+          <div><span class="dot dot-you"></span>You</div><span class="num" id="score-you">0</span>
+        </div>
+        <div class="score-row">
+          <div><span class="dot dot-agent"></span>Agent</div><span class="num" id="score-agent">0</span>
+        </div>
+      </section>
+
+      <button class="btn btn-secondary new-game" id="new-game">New game</button>
+    </aside>
+
+    <main class="table">
+      <header class="status" aria-live="polite">
+        <div>
+          <div class="status-title" id="status-title">Your turn</div>
+          <div class="status-sub" id="status-sub">Roll the dice</div>
+        </div>
+        <div class="players">
+          <span class="player" id="player-you"><span class="dot dot-you"></span>You</span>
+          <span class="player" id="player-agent"><span class="dot dot-agent"></span><span id="agent-name">PPO final</span></span>
+        </div>
+      </header>
+
+      <div class="board-wrap">
+        <svg class="board" id="board" viewBox="-0.35 -0.35 15.7 15.7" role="img" aria-label="Ludo board"></svg>
+      </div>
+
+      <footer class="tray">
+        <div class="dice" id="dice" aria-label="Dice"></div>
+        <button class="btn btn-primary" id="roll"><span id="roll-label">Roll</span><kbd>Space</kbd></button>
+      </footer>
+    </main>
+
+    <aside class="insight" aria-label="What the agent sees">
+      <section class="panel">
+        <div class="group-head">
+          <h2>What the agent sees</h2>
+          <span class="meta" id="insight-kind">move probabilities</span>
+        </div>
+        <div class="estimate">
+          <div class="estimate-label">Its winning chance, by its own estimate</div>
+          <div class="estimate-row">
+            <span class="estimate-value num" id="estimate">–</span>
+            <div class="meter"><span id="estimate-bar"></span></div>
+          </div>
+        </div>
+        <div class="decision-head">
+          <span class="meta" id="decision-label">Latest decision</span>
+          <button class="link" id="decision-latest" hidden>Back to latest</button>
+        </div>
+        <ol class="candidates" id="candidates">
+          <li class="empty">The agent's options appear here on its turn</li>
+        </ol>
+      </section>
+
+      <section class="panel chart-panel">
+        <div class="group-head">
+          <h2>Its estimate over the game</h2>
+          <span class="meta">per move</span>
+        </div>
+        <div class="chart" id="chart"></div>
+        <p class="chart-note" id="chart-note">Fills in as the agent plays. Click a point to see that decision</p>
+      </section>
+
+      <section class="panel log-panel">
+        <h2>Moves</h2>
+        <ol class="log" id="log"></ol>
+      </section>
+    </aside>
+  </div>
+
+  <script src="data/data.js"></script>
+  <script src="js/ludo.js"></script>
+  <script src="models/ppo_final.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
