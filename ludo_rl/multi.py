@@ -29,6 +29,7 @@ value networks (the worst-rival rule plays badly). The web player uses those two
 from __future__ import annotations
 
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 
 from ludo_rl.afterstate import ENC_DIM, first_true
@@ -63,6 +64,16 @@ class VecLudoN:
         self.ar = torch.arange(n, device=dev)
         self.captures = torch.zeros(n, dtype=torch.long, device=dev)
         self._roll(torch.ones(n, dtype=torch.bool, device=dev))
+
+    def reset(self, mask):
+        """Start new games where ``mask`` (standard start, red to move)."""
+        m3 = mask.view(-1, 1, 1)
+        self.pos = torch.where(m3, torch.full_like(self.pos, -1), self.pos)
+        self.dice *= (~mask).long().unsqueeze(1)
+        self.turn = torch.where(mask, torch.zeros_like(self.turn), self.turn)
+        self.done = self.done & ~mask
+        self.winner = torch.where(mask, torch.full_like(self.winner, -1), self.winner)
+        self._roll(mask)
 
     def _roll(self, mask):
         r = torch.randint(1, 7, (self.n, 3), device=self.device)
@@ -187,7 +198,7 @@ class MultiAgent:
 
     def __init__(self, model, mode="experts", greedy=True):
         self.model, self.mode, self.greedy = model, mode, greedy
-        self.policy = model.kind == "afterstate"
+        self.policy = model.kind in ("afterstate", "seated")
 
     def _net(self, enc):
         if self.policy:
@@ -196,6 +207,12 @@ class MultiAgent:
 
     @torch.no_grad()
     def act(self, me, rivals, dice, mask):
+        if self.model.kind == "seated":            # learned: no combination rule needed
+            riv, present = pad_rivals(rivals)
+            out = self.model.logits(me, riv, present, dice, mask)
+            if self.greedy:
+                return (out + 1e-6 * torch.rand_like(out)).argmax(1)
+            return torch.distributions.Categorical(logits=out).sample()
         b, c = mask.nonzero(as_tuple=True)
         flat = rivals.reshape(rivals.shape[0], -1)
         me2, opp2, d2, bonus = apply_moves_view(me[b], flat[b], dice[b], c)
@@ -274,3 +291,192 @@ def play(agents, players: int, games: int, device, pieces_out: int = 0, amp: boo
         raise RuntimeError("games did not finish")
     agent_won = (env.winner - rot) % players
     return [(agent_won == j).float().mean().item() for j in range(players)], env.captures.float().mean().item()
+
+
+# ------------------------------------------------------------------ one network for 2-4 players
+PAIR_DIM = ENC_DIM + 6          # a 2-player encoding + how many turns until this rival moves (3) + players (3)
+MAX_RIVALS = 3
+
+
+def encode_pair(me, opp, dice, bonus):
+    """``afterstate.encode`` of me against one rival given in the networks' frame. A rival on
+    cell 25 (unreachable in 2-player games) gets its own input, which starts as the average of its
+    two neighbours' (see ``SeatedActorCritic.from_2p``)."""
+    shp = me.shape[:-1]
+    out = torch.zeros(*shp, ENC_DIM, device=me.device)
+    out[..., :58].scatter_add_(-1, (me + 1).clamp(0, 57), torch.full(me.shape, 0.5, device=me.device))
+    c25 = opp == CELL25
+    b = torch.where(c25, torch.full_like(opp, 26),
+                    torch.where(opp < 0, torch.zeros_like(opp),
+                                torch.where(opp <= 50, 1 + (opp + 26) % 52,
+                                            torch.where(opp <= 55, 53 + (opp - 51), torch.full_like(opp, 58)))))
+    out[..., 58:117].scatter_add_(-1, b, torch.full(opp.shape, 0.5, device=me.device))
+    out[..., 117:123] = dice.float() * 0.5
+    out[..., 123] = bonus.float()
+    out[..., 124] = (me + 1).sum(-1).float() / 228
+    out[..., 125] = (torch.where(c25, torch.full_like(opp, 51), opp) + 1).sum(-1).float() / 228
+    return out
+
+
+def pad_rivals(rivals):
+    """[n, players-1, 4] in turn order -> ([n, 3, 4] padded with empty yards, present [n, 3])."""
+    n, k, _ = rivals.shape
+    present = torch.arange(MAX_RIVALS, device=rivals.device).expand(n, -1) < k
+    if k < MAX_RIVALS:
+        rivals = torch.cat([rivals, torch.full((n, MAX_RIVALS - k, 4), -1, dtype=rivals.dtype, device=rivals.device)], 1)
+    return rivals, present
+
+
+def _trunk(i, h, layers):
+    mods, d = [], i
+    for _ in range(layers):
+        mods += [nn.Linear(d, h), nn.LayerNorm(h), nn.SiLU()]
+        d = h
+    return nn.Sequential(*mods)
+
+
+class _SetHead(nn.Module):
+    """Scores a position from its rivals. The same layers read (me, rival k) for every rival;
+    a learned attention decides how much each rival counts and a learned mixer combines them.
+    ``total``: the actor adds up the rivals' contributions (K x weighted mean), the critic averages."""
+
+    def __init__(self, hidden, layers, total):
+        super().__init__()
+        self.total = total
+        self.trunk = _trunk(PAIR_DIM, hidden, layers)
+        self.out = nn.Linear(hidden, 1)
+        self.attn = nn.Linear(hidden, 1)
+        self.mix = nn.Sequential(nn.Linear(2 * hidden, hidden), nn.SiLU(), nn.Linear(hidden, 1))
+        for m in (self.attn, self.mix[2]):     # start as "every rival counts the same, no mixing"
+            nn.init.zeros_(m.weight)
+            nn.init.zeros_(m.bias)
+
+    def forward(self, x, present):
+        h = self.trunk(x)                                       # [B, 3, H]
+        s = self.out(h).squeeze(-1).float()                     # [B, 3]
+        w = torch.softmax(self.attn(h).squeeze(-1).float().masked_fill(~present, -1e9), -1)
+        k = present.sum(-1).float()
+        pooled = (w * s).sum(-1) * (k if self.total else 1.0)
+        pm = present.unsqueeze(-1)
+        hmean = ((h * pm).sum(1) / k.unsqueeze(-1)).to(h.dtype)
+        hmax = h.masked_fill(~pm, -1e4).max(1).values
+        return pooled + self.mix(torch.cat([hmean, hmax], -1)).squeeze(-1).float(), w
+
+
+class SeatedActorCritic(nn.Module):
+    """Afterstate actor-critic for 2, 3 or 4 players. Inputs: my pieces, up to 3 rivals in turn
+    order (networks' frame), dice. With two players it is exactly an ``AfterstateActorCritic``
+    once initialised by ``from_2p``."""
+
+    kind = "seated"
+
+    def __init__(self, hidden: int = 256, layers: int = 2):
+        super().__init__()
+        self.hidden, self.layers = hidden, layers
+        self.actor = _SetHead(hidden, layers, total=True)
+        self.critic = _SetHead(hidden, layers, total=False)
+
+    @classmethod
+    def from_2p(cls, model2p):
+        """Start from a 2-player afterstate model: same weights, new inputs at zero."""
+        m = cls(model2p.hidden, model2p.layers)
+        for head, src in ((m.actor, model2p.actor), (m.critic, model2p.critic)):
+            lins = [x for x in src if isinstance(x, nn.Linear)]
+            lns = [x for x in src if isinstance(x, nn.LayerNorm)]
+            tl = [x for x in head.trunk if isinstance(x, nn.Linear)]
+            tn = [x for x in head.trunk if isinstance(x, nn.LayerNorm)]
+            with torch.no_grad():
+                w = torch.zeros_like(tl[0].weight)
+                w[:, :ENC_DIM] = lins[0].weight
+                w[:, 58 + 26] = 0.5 * (lins[0].weight[:, 58 + 25] + lins[0].weight[:, 58 + 27])
+                tl[0].weight.copy_(w)
+                tl[0].bias.copy_(lins[0].bias)
+                for a, b in zip(tl[1:], lins[1:-1]):
+                    a.weight.copy_(b.weight)
+                    a.bias.copy_(b.bias)
+                for a, b in zip(tn, lns):
+                    a.weight.copy_(b.weight)
+                    a.bias.copy_(b.bias)
+                head.out.weight.copy_(lins[-1].weight)
+                head.out.bias.copy_(lins[-1].bias)
+        return m
+
+    def _inputs(self, me, rivals, dice, bonus):
+        """me [B,4], rivals [B,3,4] (padded), dice [B,6] -> [B, 3, PAIR_DIM]."""
+        B = me.shape[0]
+        enc = encode_pair(me.unsqueeze(1).expand(B, MAX_RIVALS, 4), rivals,
+                          dice.unsqueeze(1).expand(B, MAX_RIVALS, 6), bonus.unsqueeze(1).expand(B, MAX_RIVALS))
+        dist = torch.eye(MAX_RIVALS, device=me.device).expand(B, -1, -1)
+        return enc, dist
+
+    def _x(self, me, rivals, dice, bonus, present):
+        enc, dist = self._inputs(me, rivals, dice, bonus)
+        players = F.one_hot(present.sum(-1) - 1, 3).float().unsqueeze(1).expand(-1, MAX_RIVALS, -1)
+        return torch.cat([enc, dist, players], -1)
+
+    def logits(self, me, rivals, present, dice, mask, attention=False):
+        b, c = mask.nonzero(as_tuple=True)
+        flat = rivals.reshape(rivals.shape[0], -1)
+        me2, opp2, d2, bonus = apply_moves_view(me[b], flat[b], dice[b], c)
+        s, w = self.actor(self._x(me2, opp2.view(-1, MAX_RIVALS, 4), d2, bonus, present[b]), present[b])
+        out = torch.full(mask.shape, -1e9, device=mask.device)
+        out[b, c] = s
+        if attention:
+            wa = torch.zeros(*mask.shape, MAX_RIVALS, device=mask.device)
+            wa[b, c] = w
+            return out, wa
+        return out
+
+    def value(self, me, rivals, present, dice, attention=False):
+        nob = torch.zeros(me.shape[0], dtype=torch.bool, device=me.device)
+        v, w = self.critic(self._x(me, rivals, dice, nob, present), present)
+        return (v, w) if attention else v
+
+    def evaluate(self, me, rivals, present, dice, mask, action):
+        dist = torch.distributions.Categorical(logits=self.logits(me, rivals, present, dice, mask))
+        return dist.log_prob(action), dist.entropy(), self.value(me, rivals, present, dice)
+
+
+def potential_multi(me, rivals, present):
+    """Race lead against the leading rival, in [-1, 1] (the 2-player shaping potential)."""
+    mine = (me + 1).sum(-1).float()
+    theirs = (torch.where(rivals == CELL25, torch.full_like(rivals, 51), rivals) + 1).sum(-1).float()
+    return (mine - theirs.masked_fill(~present, -1e9).max(-1).values) / 228.0
+
+
+class SeatedPolicy:
+    """Plays a ``SeatedActorCritic`` checkpoint in the reference 2-player engine (ludo_rl.game)."""
+
+    def __init__(self, model: SeatedActorCritic, greedy: bool = False, name: str = "seated"):
+        self.model, self.greedy, self.name = model.cpu().eval(), greedy, name
+
+    @classmethod
+    def load(cls, path, greedy: bool = False):
+        from pathlib import Path
+
+        ck = torch.load(path, map_location="cpu", weights_only=False)
+        m = SeatedActorCritic(**ck["model_args"])
+        m.load_state_dict(ck["state_dict"])
+        return cls(m, greedy, Path(path).stem + (" (greedy)" if greedy else ""))
+
+    @torch.no_grad()
+    def get_action(self, state, action_space):
+        if not action_space:
+            return None
+        g0, g1, roll, _, turn = state
+        mine, theirs = (g0, g1) if int(turn) == 0 else (g1, g0)
+        me = torch.tensor([[g.position for g in mine.gotis]])
+        riv, present = pad_rivals(torch.tensor([[[g.position for g in theirs.gotis]]]))
+        dice = torch.zeros(1, 6, dtype=torch.long)
+        for r in roll:
+            dice[0, r - 1] += 1
+        mask = torch.zeros(1, 24, dtype=torch.bool)
+        for di, p in action_space:
+            mask[0, (roll[di] - 1) * 4 + p] = True
+        logits = self.model.logits(me, riv, present, dice, mask)
+        a = int(logits.argmax(-1)) if self.greedy else int(torch.distributions.Categorical(logits=logits).sample())
+        v, p = a // 4 + 1, a % 4
+        for di, pp in action_space:
+            if pp == p and roll[di] == v:
+                return (di, pp)
+        return action_space[0]

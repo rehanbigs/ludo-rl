@@ -33,11 +33,15 @@ MODELS = [
     ("ppo_512x3", "models/ppo_512x3.pt", "PPO 512×3", "Larger network, same recipe", 0.771),
     ("ppo_pilot", "models/ppo_gpu_pilot.pt", "PPO pilot", "36 minutes of training", 0.768),
 ]
+# fine-tuned for 2-4 players (ludo_rl/train_multi.py); its Milestone 2 rate is filled in after evaluation
+MULTI_MODEL = ("ppo_multi", "models/ppo_multi.pt", "PPO 2–4 players", "PPO final fine-tuned on 2-4 player games", None)
 
 
 def load(path):
     ck = torch.load(ROOT / path, map_location="cpu", weights_only=False)
-    cls = {"afterstate": AfterstateActorCritic, "afterstate_value": AfterstateValue}[ck["kind"]]
+    from ludo_rl.multi import SeatedActorCritic
+
+    cls = {"afterstate": AfterstateActorCritic, "afterstate_value": AfterstateValue, "seated": SeatedActorCritic}[ck["kind"]]
     m = cls(**ck["model_args"])
     m.load_state_dict(ck["state_dict"])
     return ck["kind"], m.eval()
@@ -71,13 +75,27 @@ def pack(layers):
     return packed
 
 
-def export_models():
+def _lin(m):
+    return {"w": m.weight.detach().numpy(), "b": m.bias.detach().numpy()}
+
+
+def _set_head(h):
+    return {"trunk": pack(mlp_layers(h.trunk)), "out": pack([_lin(h.out)])[0], "attn": pack([_lin(h.attn)])[0],
+            "mix": pack([_lin(h.mix[0]), _lin(h.mix[2])])}
+
+
+def export_models(multi_rate=None):
     (WEB / "models").mkdir(parents=True, exist_ok=True)
     index = []
     nets = {}
-    for mid, path, name, desc, wr in MODELS:
+    models = list(MODELS)
+    if (ROOT / MULTI_MODEL[1]).exists():
+        models.insert(0, MULTI_MODEL[:4] + (multi_rate,))
+    for mid, path, name, desc, wr in models:
         kind, m = load(path)
-        if kind == "afterstate":
+        if kind == "seated":
+            body = {"kind": "seated", "actor": _set_head(m.actor), "critic": _set_head(m.critic)}
+        elif kind == "afterstate":
             body = {"kind": "policy", "actor": pack(mlp_layers(m.actor)), "critic": pack(mlp_layers(m.critic))}
         else:
             body = {"kind": "value", "value": pack(mlp_layers(m.net)), "search": mid == "td_search"}
@@ -196,7 +214,12 @@ def fixtures(nets, n_states=150, n_games=40):
 
 
 def main():
-    index, nets = export_models()
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--multi-rate", type=float, help="ppo_multi's measured win rate vs Milestone 2")
+    index, nets = export_models(ap.parse_args().multi_rate)
+    nets = {k: v for k, v in nets.items() if v[0] != "seated"}      # the 2-player fixtures cover the others
     (WEB / "data").mkdir(parents=True, exist_ok=True)
     data = {"models": index, "board": export_board()}
     (WEB / "data" / "data.js").write_text(f"globalThis.LUDO_DATA = {json.dumps(data)};\n")

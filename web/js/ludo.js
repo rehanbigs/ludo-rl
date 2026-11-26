@@ -454,6 +454,117 @@
     }
   }
 
+  // ------------------------------------------------- one network for 2-4 players
+  const PAIR_DIM = ENC_DIM + 6;
+  const silu = (z) => z / (1 + Math.exp(-z));
+
+  /** encode() of me against one rival (networks' frame), plus how many turns until that rival
+   *  moves (k = 0, 1, 2) and the number of players: the input of SeatedActorCritic in multi.py. */
+  function encodePair(me, opp, dice, bonus, k, players, out) {
+    out = out || new Float32Array(PAIR_DIM);
+    out.fill(0);
+    for (const p of me) out[Math.min(Math.max(p + 1, 0), 57)] += 0.5;
+    let so = 0, sm = 0;
+    for (const p of opp) {
+      const b = p === OPP_CELL25 ? 26 : p < 0 ? 0 : p <= 50 ? 1 + ((p + 26) % 52) : p <= 55 ? 53 + (p - 51) : 58;
+      out[58 + b] += 0.5;
+      so += (p === OPP_CELL25 ? 51 : p) + 1;
+    }
+    for (const p of me) sm += p + 1;
+    for (let v = 0; v < 6; v++) out[117 + v] = dice[v] * 0.5;
+    out[123] = bonus ? 1 : 0;
+    out[124] = sm / 228;
+    out[125] = so / 228;
+    out[126 + k] = 1;
+    out[129 + players - 2] = 1;
+    return out;
+  }
+
+  /** The same layers read (me, rival k) for every rival; a learned attention weighs the rivals
+   *  and a learned mixer combines them (multi._SetHead). */
+  class SetHead {
+    constructor(p, total) {
+      this.trunk = new MLP(p.trunk);
+      this.out = new MLP([p.out]);
+      this.attn = new MLP([p.attn]);
+      this.mix1 = new MLP([p.mix[0]]);
+      this.mix2 = new MLP([p.mix[1]]);
+      this.total = total;
+    }
+
+    run(xs) {
+      const hs = xs.map((x) => this.trunk.forward(x));
+      const K = hs.length, H = hs[0].length;
+      const s = hs.map((h) => this.out.forward(h)[0]);
+      const g = hs.map((h) => this.attn.forward(h)[0]);
+      const mg = Math.max(...g);
+      const e = g.map((x) => Math.exp(x - mg));
+      const z = e.reduce((a, b) => a + b, 0);
+      const w = e.map((x) => x / z);
+      let pooled = 0;
+      for (let k = 0; k < K; k++) pooled += w[k] * s[k];
+      if (this.total) pooled *= K;
+      const cat = new Float32Array(2 * H);
+      for (let i = 0; i < H; i++) {
+        let sum = 0, mx = -Infinity;
+        for (const h of hs) { sum += h[i]; mx = Math.max(mx, h[i]); }
+        cat[i] = sum / K;
+        cat[H + i] = mx;
+      }
+      const m1 = this.mix1.forward(cat);
+      for (let i = 0; i < m1.length; i++) m1[i] = silu(m1[i]);
+      return { score: pooled + this.mix2.forward(m1)[0], weights: w };
+    }
+  }
+
+  /** PPO fine-tuned for 2, 3 and 4 players: one network, no combination rule of ours. */
+  class SeatedAgent {
+    constructor(model) {
+      this.actor = new SetHead(model.actor, true);
+      this.critic = new SetHead(model.critic, false);
+      this.kind = "policy";
+      this.seated = true;
+    }
+
+    inputs(me, opp, dice, bonus, players) {
+      const xs = [];
+      for (let k = 0; k < opp.length / 4; k++) xs.push(encodePair(me, opp.slice(4 * k, 4 * k + 4), dice, bonus, k, players));
+      return xs;
+    }
+
+    scores(view, moves) {
+      const n = view.players || 2;
+      return moves.map((a) => {
+        const r = applyMove(view.me, view.opp, view.dice, a);
+        return this.actor.run(this.inputs(r.me, r.opp, r.dice, r.bonus, n)).score;
+      });
+    }
+
+    /** critic value and how much it weighs each rival (in turn order) */
+    assess(view) {
+      const r = this.critic.run(this.inputs(view.me, view.opp, view.dice, false, view.players || 2));
+      return { value: r.score, attention: r.weights };
+    }
+
+    think(view, { greedy = true, rng = Math.random } = {}) {
+      const moves = legalMoveIndices(view);
+      const s = this.scores(view, moves);
+      const mx = Math.max(...s);
+      const ex = s.map((x) => Math.exp(x - mx));
+      const z = ex.reduce((a, b) => a + b, 0);
+      const cands = moves.map((a, i) => ({ ...moveInfo(view, a), score: s[i], prob: ex[i] / z }));
+      let chosen;
+      if (greedy) chosen = cands.reduce((b, c) => (c.score > b.score ? c : b));
+      else {
+        let u = rng(), acc = 0;
+        chosen = cands[cands.length - 1];
+        for (const c of cands) { acc += c.prob; if (u <= acc) { chosen = c; break; } }
+      }
+      const { value, attention } = this.assess(view);
+      return { kind: "policy", seated: true, candidates: cands, chosen, value, attention };
+    }
+  }
+
   /** The original heuristic bot (policies.HeuristicPolicy): scores every move with the first die. */
   class HeuristicAgent {
     constructor() { this.kind = "heuristic"; }
@@ -497,12 +608,13 @@
   function makeAgent(model) {
     if (model.kind === "policy") return new PolicyAgent(model);
     if (model.kind === "value") return new ValueAgent(model);
+    if (model.kind === "seated") return new SeatedAgent(model);
     throw new Error("unknown model kind " + model.kind);
   }
 
   const api = {
     DESTINATION, SAFE, SAFE_CELLS, SEATINGS, OPP_CELL25, Game, raceLead, fairDie, ENC_DIM, encode, applyMove, legalMask, MLP, PolicyAgent, ValueAgent,
-    HeuristicAgent, RandomAgent, makeAgent, viewOf, toAction, legalMoveIndices, moveInfo, ROLL_OUTCOMES,
+    SeatedAgent, encodePair, HeuristicAgent, RandomAgent, makeAgent, viewOf, toAction, legalMoveIndices, moveInfo, ROLL_OUTCOMES,
   };
   root.LudoRL = api;
   if (typeof module !== "undefined" && module.exports) module.exports = api;

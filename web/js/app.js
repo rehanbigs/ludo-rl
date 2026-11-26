@@ -32,13 +32,13 @@
   // the model behind each colour, per mode
   const picks = {
     play: {
-      green: stored("play.green", "ppo_512x3"),
-      yellow: stored("play.yellow", stored("opponent", "ppo_final")),
-      blue: stored("play.blue", "td_search"),
+      green: stored("play.green", "ppo_multi"),
+      yellow: stored("play.yellow", stored("opponent", "ppo_multi")),
+      blue: stored("play.blue", "ppo_multi"),
     },
     watch: {
-      red: stored("watch.red", stored("red", "ppo_final")),
-      green: stored("watch.green", "ppo_512x3"),
+      red: stored("watch.red", stored("red", "ppo_multi")),
+      green: stored("watch.green", "ppo_final"),
       yellow: stored("watch.yellow", stored("yellow", "td_search")),
       blue: stored("watch.blue", "heuristic"),
     },
@@ -443,10 +443,18 @@
     if (thought.kind === "policy") {
       // the critic was trained with 0.5 x race-lead shaping, so its outcome estimate is V + 0.5 * lead
       const lead = L.raceLead(L.viewOf(game));
-      return (Math.min(1, Math.max(-1, thought.value + 0.5 * lead)) + 1) / 2;
+      const e = thought.value + 0.5 * lead;
+      if (thought.seated) {
+        // trained on +1 for a win and -1/(N-1) for a loss: P(win) = (E (N-1) + 1) / N
+        const n = nPlayers();
+        return Math.min(1, Math.max(0, (e * (n - 1) + 1) / n));
+      }
+      return (Math.min(1, Math.max(-1, e)) + 1) / 2;
     }
     return thought.chosen.winChance;
   }
+  /** true when every learned agent at the table gives real N-player winning chances */
+  const calibrated = () => nPlayers() === 2 || agentSeats().every((s) => seats[s].agent.seated);
 
   function recordDecision(seat, thought) {
     const n = decisions.filter((d) => d.seat === seat).length + 1;
@@ -454,6 +462,7 @@
       seat, n, kind: thought.kind,
       candidates: thought.candidates.map((c) => ({ ...c })), chosen: thought.chosen.a,
       estimate: estimateOf(thought), captured: thought.chosen.captured,
+      attention: thought.seated && nPlayers() > 2 ? thought.attention.map((w, k) => ({ seat: (seat + 1 + k) % nPlayers(), w })) : null,
     });
     return decisions.length - 1;
   }
@@ -507,11 +516,31 @@
       list.appendChild(more);
     }
     const whose = duel() ? "Its" : `${NAME[colorOf(d.seat)]}'s`;
-    $("estimate-label").textContent = nPlayers() === 2
+    const real = nPlayers() === 2 || seats[d.seat].agent.seated;
+    $("estimate-label").textContent = real
       ? `${whose} winning chance, by its own estimate`
       : `${whose} 2-player estimate, averaged over rivals`;
     $("estimate-bar").style.background = LINE[colorOf(d.seat)];
     showEstimate(d.estimate);
+    renderAttention(d.attention);
+  }
+
+  /** Which rivals the multiplayer network weighs most when judging its position (learned attention). */
+  function renderAttention(att) {
+    const box = $("attention");
+    box.innerHTML = "";
+    box.hidden = !att;
+    if (!att) return;
+    const label = document.createElement("span");
+    label.className = "attention-label";
+    label.textContent = "Watching";
+    box.appendChild(label);
+    for (const a of [...att].sort((x, y) => y.w - x.w)) {
+      const span = document.createElement("span");
+      span.innerHTML = `<span class="dot" style="background:${LINE[colorOf(a.seat)]}"></span>`;
+      span.append(`${isHuman(a.seat) ? "you" : NAME[colorOf(a.seat)].toLowerCase()} ${Math.round(a.w * 100)}%`);
+      box.appendChild(span);
+    }
   }
 
   function showEstimate(p) {
@@ -544,10 +573,11 @@
     const y = (p) => padT + (1 - p) * (H - padT - padB);
     const N = decisions.length;
     const x = (i) => padL + (N <= 1 ? (W - padL - padR) / 2 : (i * (W - padL - padR)) / (N - 1));
-    for (const [p, cls] of [[0, "grid"], [0.5, "mid"], [1, "grid"]]) {
+    const fair = calibrated() ? 1 / nPlayers() : 0.5;     // dashed line: a fair share
+    for (const [p, cls] of [[0, "grid"], [fair, "mid"], [1, "grid"]]) {
       el("line", { class: cls, x1: padL, x2: W - padR, y1: y(p), y2: y(p) }, svg);
       const t = el("text", { class: "axis", x: padL - 6, y: y(p) + 4, "text-anchor": "end" }, svg);
-      t.textContent = `${p * 100}%`;
+      t.textContent = `${Math.round(p * 100)}%`;
     }
     const tl = el("text", { class: "axis", x: W - padR, y: H - 2, "text-anchor": "end" }, svg);
     tl.textContent = N ? `${N} decision${N === 1 ? "" : "s"}` : "";
@@ -600,7 +630,7 @@
     }
     const caps = decisions.filter((d) => d.captured).length;
     $("chart-note").textContent = parts.join(". ") + (caps ? `. Hollow points are captures` : "") +
-      (nPlayers() > 2 ? ". With more than two players, read these as trends rather than probabilities" : "");
+      (nPlayers() > 2 && !calibrated() ? ". Agents trained for two players give 2-player estimates: read them as trends" : "");
   }
 
   // ------------------------------------------------------- human turn flow
@@ -690,7 +720,7 @@
     await sleep(16);                                  // let the status paint first
     if (ctrl.model.kind === "heuristic" || ctrl.model.kind === "random") return { action: ctrl.agent.thinkGame(game), thought: null };
     const view = L.viewOf(game);
-    const thought = ctrl.model.kind === "policy" ? ctrl.agent.think(view, { greedy: settings.style === "greedy" }) : ctrl.agent.think(view);
+    const thought = ctrl.agent.kind === "policy" ? ctrl.agent.think(view, { greedy: settings.style === "greedy" }) : ctrl.agent.think(view);
     return { action: L.toAction(game, thought.chosen.a), thought };
   }
 
@@ -901,11 +931,16 @@
     const options = colors.map((c, seat) => [c, isHuman(seat) ? "You" : duel() ? "Agent" : NAME[c]]);
     options.push(["random", "Random"]);
     box.classList.toggle("tight", options.length > 3);
+    const tight = options.length > 3;
     for (const [value, label] of options) {
       const b = document.createElement("button");
       b.setAttribute("role", "radio");
       b.setAttribute("aria-checked", String(value === settings.starter));
-      b.textContent = label;
+      if (tight && LINE[value] && label !== "You") {        // colours as dots when five options share the row
+        b.innerHTML = `<span class="dot" style="background:${LINE[value]}"></span>`;
+        b.setAttribute("aria-label", label);
+        b.title = label;
+      } else b.textContent = label;
       b.addEventListener("click", () => {
         if (settings.starter === value) return;
         settings.starter = value;
@@ -973,6 +1008,7 @@
     $("decision-label").textContent = "Latest decision";
     $("decision-latest").hidden = true;
     showEstimate(null);
+    renderAttention(null);
     revealed = false;
     selectedDie = null;
     seats = seatList().map((seat) => (isHuman(seat) ? { human: true } : null));
@@ -997,13 +1033,13 @@
       next.push({ human: false, model: m, agent });
     }
     seats = next;
-    $("style-group").style.display = seats.some((s) => !s.human && s.model.kind === "policy") ? "" : "none";
+    $("style-group").style.display = seats.some((s) => !s.human && s.agent.kind === "policy") ? "" : "none";
     renderLegend();
     const learned = agentSeats().length > 0;
     const many = watching() || n > 2;
     $("candidates").innerHTML = `<li class="empty">${learned ? (many ? "Each agent's options appear here on its turn" : "The agent's options appear here on its turn") : many ? "These agents have no learned preferences to show" : "This opponent has no learned preferences to show"}</li>`;
     $("chart-note").textContent = learned
-      ? (n > 2 ? "Trained for two players: each agent sees all opponents as one. Click a point to see a decision" : "Fills in as the agents play. Click a point to see that decision")
+      ? (n > 2 && !calibrated() ? "Agents trained for two players score each move against every rival. Click a point to see a decision" : "Fills in as the agents play. The dashed line is a fair share. Click a point to see a decision")
       : "This opponent does not estimate its chances";
     drawChart();
     if (watching()) setPrimary(true, "Pause");

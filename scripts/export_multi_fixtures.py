@@ -11,7 +11,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from ludo_rl.multi import CELL25, MultiAgent, VecLudoN, apply_moves_view, encode_view  # noqa: E402
+from ludo_rl.multi import CELL25, VecLudoN, apply_moves_view, encode_view, pad_rivals  # noqa: E402
 from scripts.gpu_tournament import load  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -35,7 +35,7 @@ def games(players, k, seed):
 
 
 @torch.no_grad()
-def states(players, n, seed, ppo, td):
+def states(players, n, seed, ppo, td, seated=None):
     torch.manual_seed(seed)
     env = VecLudoN(256, players, "cpu", pieces_out=1)
     out = []
@@ -51,9 +51,17 @@ def states(players, n, seed, ppo, td):
                 pol = sum(ppo.actor(encode_view(me2, opp2[:, 4 * j: 4 * j + 4], d2, bonus)).squeeze(-1) for j in range(players - 1))
                 val = sum(torch.tanh(td.net(encode_view(me2, opp2[:, 4 * j: 4 * j + 4], d2, bonus)).squeeze(-1)) for j in range(players - 1)) / (players - 1)
                 val = torch.where((me2 == 56).all(1), torch.ones_like(val), val)
-                out.append({"players": players, "pos": env.pos[r].tolist(), "turn": int(env.turn[r]), "dice": dice[r].tolist(),
-                            "opp": rivals[r].reshape(-1).tolist(), "moves": moves.tolist(),
-                            "ppo": pol.tolist(), "td": val.tolist()})
+                rec = {"players": players, "pos": env.pos[r].tolist(), "turn": int(env.turn[r]), "dice": dice[r].tolist(),
+                       "opp": rivals[r].reshape(-1).tolist(), "moves": moves.tolist(),
+                       "ppo": pol.tolist(), "td": val.tolist()}
+                if seated is not None:
+                    riv, present = pad_rivals(rivals[r:r + 1])
+                    lg = seated.logits(me[r:r + 1], riv, present, dice[r:r + 1], mask[r:r + 1])[0, moves]
+                    v, w = seated.value(me[r:r + 1], riv, present, dice[r:r + 1], attention=True)
+                    rec["seated"] = lg.tolist()
+                    rec["seated_value"] = float(v[0])
+                    rec["seated_attention"] = w[0, :players - 1].tolist()
+                out.append(rec)
         if len(out) >= n:
             break
         env.tick(torch.multinomial(mask.float() + 1e-9, 1).squeeze(1), mask)
@@ -63,8 +71,11 @@ def states(players, n, seed, ppo, td):
 def main():
     ppo = load(ROOT / "models/ppo_final.pt", "cpu")
     td = load(ROOT / "models/td_value_pilot.pt", "cpu")
+    multi = ROOT / "models/ppo_multi.pt"
+    seated = load(multi, "cpu") if multi.exists() else None
     data = {"games": games(3, 6, 100) + games(4, 6, 200),
-            "states": states(3, 80, 1, ppo, td) + states(4, 80, 2, ppo, td), "cell25": CELL25}
+            "states": states(2, 40, 3, ppo, td, seated) + states(3, 80, 1, ppo, td, seated) + states(4, 80, 2, ppo, td, seated),
+            "cell25": CELL25}
     path = ROOT / "web/tests/fixtures_multi.json"
     path.write_text(json.dumps(data))
     print(f"wrote {path.relative_to(ROOT)}: {len(data['games'])} games, {len(data['states'])} positions, "

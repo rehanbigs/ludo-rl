@@ -22,7 +22,8 @@ from ludo_rl.multi import MultiAgent, play  # noqa: E402
 from scripts.gpu_tournament import load  # noqa: E402
 
 MODELS = {"ppo_final": "models/ppo_final.pt", "ppo_512x3": "models/ppo_512x3.pt",
-          "ppo_pilot": "models/ppo_gpu_pilot.pt", "td_value": "models/td_value_pilot.pt"}
+          "ppo_pilot": "models/ppo_gpu_pilot.pt", "td_value": "models/td_value_pilot.pt",
+          "ppo_multi": "models/ppo_multi.pt"}
 
 
 def main():
@@ -34,7 +35,7 @@ def main():
     args = ap.parse_args()
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(0)
-    nets = {k: load(p, dev) for k, p in MODELS.items()}
+    nets = {k: load(p, dev) for k, p in MODELS.items() if Path(p).exists()}
 
     def agent(spec):
         if spec in ("heuristic", "random"):
@@ -45,7 +46,8 @@ def main():
     rows = []
     for n in args.players:
         modes = ["merged"] if n == 2 else ["merged", "experts"]
-        specs = [f"{m}:{mode}" for m in ("ppo_final", "ppo_512x3", "ppo_pilot") for mode in modes]
+        specs = ["ppo_multi:learned"] if "ppo_multi" in nets else []
+        specs += [f"{m}:{mode}" for m in ("ppo_final", "ppo_512x3", "ppo_pilot") for mode in modes]
         specs += [f"td_value:{mode}" for mode in (["merged"] if n == 2 else ["merged", "experts", "experts_mean"])]
         specs += ["heuristic"]
         for opp in ("heuristic", "random"):
@@ -58,6 +60,11 @@ def main():
                              "fair": 1 / n, "captures_per_game": caps, "games": args.games})
                 print(f"{n}p {spec:>22} vs {opp:<9} {100 * rates[0]:5.1f}%  (fair {100 / n:.0f}%, "
                       f"{caps:.1f} captures/game, {time.time() - t0:.0f}s)", flush=True)
+        if "ppo_multi" in nets:   # the fine-tuned model against the best 2-player agent at one table
+            seats = ["ppo_multi:learned", "ppo_final:experts" if n > 2 else "ppo_final:merged", "heuristic", "random"][:n]
+            rates, _ = play([agent(s) for s in seats], n, args.games, dev)
+            rows.append({"players": n, "agent": "mixed table", "seats": seats, "win": rates, "games": args.games})
+            print(f"{n}p mixed table " + ", ".join(f"{s} {100 * r:.1f}%" for s, r in zip(seats, rates)), flush=True)
         if n > 2:   # the two views head to head, with the heuristic and random filling the seats
             seats = ["ppo_final:experts", "ppo_final:merged", "heuristic", "random"][:n]
             rates, _ = play([agent(s) for s in seats], n, args.games, dev)

@@ -84,3 +84,38 @@ def test_merged_agent_is_the_policy_with_two_players():
         # ties are broken at random; an untrained net's logits are tiny, hence the tolerance
         assert torch.allclose(ref.gather(1, a.unsqueeze(1)).squeeze(1), ref.max(1).values, atol=1e-5)
         env.tick(torch.multinomial(mask.float() + 1e-9, 1).squeeze(1), mask)
+
+
+def test_seated_model_starts_as_the_2p_model_and_as_per_opponent_scoring():
+    from ludo_rl.multi import SeatedActorCritic, pad_rivals
+
+    torch.manual_seed(5)
+    base = AfterstateActorCritic(32, 2).eval()
+    for p in base.parameters():                       # make the outputs non-trivial
+        p.data.normal_(0, 0.3)
+    seated = SeatedActorCritic.from_2p(base).eval()
+    per_opponent = MultiAgent(base, "experts")
+    for players in (2, 3, 4):
+        env = VecLudoN(64, players, "cpu", pieces_out=1)
+        for _ in range(60):
+            mask = env.legal()
+            live = mask.any(1)
+            me, rivals, dice = (x[live] for x in env.view())
+            riv, present = pad_rivals(rivals)
+            out = seated.logits(me, riv, present, dice, mask[live])
+            legal = mask[live]
+            if players == 2:
+                ref = base.logits(me, rivals[:, 0], dice, legal)
+                assert torch.allclose(out[legal], ref[legal], atol=1e-5)
+                assert torch.allclose(seated.value(me, riv, present, dice), base.value(me, rivals[:, 0], dice), atol=1e-5)
+            else:                                     # equal up to a constant per position (softmax-invariant)
+                b, c = legal.nonzero(as_tuple=True)
+                flat = rivals.reshape(rivals.shape[0], -1)
+                me2, opp2, d2, bonus = apply_moves_view(me[b], flat[b], dice[b], c)
+                ref = sum(base.actor(encode_view(me2, opp2[:, 4 * k:4 * k + 4], d2, bonus)).squeeze(-1)
+                          for k in range(players - 1))
+                diff = out[b, c] - ref
+                const = torch.zeros(legal.shape[0]).index_reduce_(0, b, diff, "mean", include_self=False)
+                assert torch.allclose(diff, const[b], atol=1e-4)
+            env.tick(torch.multinomial(mask.float() + 1e-9, 1).squeeze(1), mask)
+    assert per_opponent is not None

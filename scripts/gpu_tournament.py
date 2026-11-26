@@ -22,7 +22,9 @@ from ludo_rl.train_td import AfterstateValue  # noqa: E402
 
 def load(path, device):
     ck = torch.load(path, map_location=device, weights_only=False)
-    cls = {"afterstate": AfterstateActorCritic, "afterstate_value": AfterstateValue}[ck["kind"]]
+    from ludo_rl.multi import SeatedActorCritic
+
+    cls = {"afterstate": AfterstateActorCritic, "afterstate_value": AfterstateValue, "seated": SeatedActorCritic}[ck["kind"]]
     m = cls(**ck["model_args"]).to(device)
     m.load_state_dict(ck["state_dict"])
     return m.eval()

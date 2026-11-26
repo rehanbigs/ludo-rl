@@ -187,6 +187,10 @@ def make_policy(spec: str, greedy: bool = False, device: str = "cpu", norm: str 
             from ludo_rl.afterstate import AfterstatePolicy
 
             return AfterstatePolicy.load(spec, greedy=greedy)
+        if isinstance(ckpt, dict) and ckpt.get("kind") == "seated":
+            from ludo_rl.multi import SeatedPolicy
+
+            return SeatedPolicy.load(spec, greedy=greedy)
         if isinstance(ckpt, dict) and ckpt.get("kind") == "afterstate_value":
             from ludo_rl.search import ValuePolicy
 

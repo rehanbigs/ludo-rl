@@ -35,7 +35,8 @@ console.log(`engine: ${fx.games.length} games with 3 and 4 players, ${steps} ste
 // 2. views and move scores
 const ppo = L.makeAgent(globalThis.LUDO_MODELS.ppo_final);
 const td = L.makeAgent({ ...globalThis.LUDO_MODELS.td_search, search: false });
-let worstP = 0, worstV = 0, n = 0;
+const seated = globalThis.LUDO_MODELS.ppo_multi ? L.makeAgent(globalThis.LUDO_MODELS.ppo_multi) : null;
+let worstP = 0, worstV = 0, worstS = 0, n = 0, ns = 0;
 for (const st of fx.states) {
   const game = new L.Game({ players: st.players });
   game.pos = st.pos.map((p) => p.slice());
@@ -50,6 +51,17 @@ for (const st of fx.states) {
     worstV = Math.max(worstV, Math.abs(td.moveValue(view, a) - st.td[i]));
     n++;
   });
+  if (seated && st.seated) {
+    const ss = seated.scores(view, st.moves);
+    st.moves.forEach((a, i) => { worstS = Math.max(worstS, Math.abs(ss[i] - st.seated[i])); ns++; });
+    const { value, attention } = seated.assess(view);
+    worstS = Math.max(worstS, Math.abs(value - st.seated_value), ...attention.map((w, k) => Math.abs(w - st.seated_attention[k])));
+  }
+}
+if (fx.states.some((st) => st.seated)) {
+  check(seated, "fixtures have ppo_multi scores but web/models/ppo_multi.js is missing");
+  check(worstS < 1e-3, `ppo_multi differs: ${worstS}`);
+  console.log(`ppo_multi (2-4 players): ${ns} move scores, values and attention, worst abs difference ${worstS.toExponential(2)}`);
 }
 check(worstP < 1e-3 && worstV < 1e-3, `scores differ: policy ${worstP}, value ${worstV}`);
 console.log(`scores: ${fx.states.length} positions, ${n} moves, worst abs difference policy ${worstP.toExponential(2)}, value ${worstV.toExponential(2)}`);
