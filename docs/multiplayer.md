@@ -7,11 +7,12 @@ covers two steps:
 1. [Without retraining](#without-retraining): the 2-player networks, unchanged,
    with a hand-written rule for combining the opponents.
 2. [Fine-tuned for 2-4 players](#fine-tuned-for-2-4-players): one network that
-   learns how to combine the opponents, trained for 30 minutes on the GPU.
+   learns how to combine the opponents, trained on the GPU: 30 minutes, then a
+   longer run that stopped itself at 108 minutes.
 
 | Win rate vs heuristic bots | 2 players | 3 players | 4 players |
 |---|---|---|---|
-| **`ppo_multi`** (fine-tuned, 30 min) | **76.3%** | **52.9%** | **39.9%** |
+| **`ppo_multi`** (fine-tuned, 30 + 108 min) | **76.6%** | **55.5%** | **43.3%** |
 | `ppo_final`, opponents scored separately | 75.9% | 48.3% | 33.1% |
 | Fair share | 50% | 33% | 25% |
 
@@ -121,8 +122,9 @@ winner and -1/(players-1) for everyone else, so a 2-player game keeps its
 pure self-play (every seat learns), the rest put the learner in one seat
 against past versions, heuristic bots or random players.
 
-30 minutes on an RTX 5060 Ti, 77M decisions, evaluations included. The run's
-checks against heuristic bots (8,192 games each):
+**First run: 30 minutes** on an RTX 5060 Ti, 77M decisions, evaluations
+included, starting from `ppo_final`. The run's checks against heuristic bots
+(8,192 games each):
 
 | Minutes | Decisions | 2 players | 3 players | 4 players |
 |---|---|---|---|---|
@@ -134,26 +136,73 @@ checks against heuristic bots (8,192 games each):
 
 The 3- and 4-player curves had not flattened when the budget ran out.
 
+**Second run: up to 3 hours**, continuing from the first run's best checkpoint:
+
+```bash
+python -m ludo_rl.train_multi --init-from models/ppo_multi.pt --reference models/ppo_multi.pt \
+    --minutes 180 --epochs 2 --eval-minutes 6 --min-minutes 60 --patience 40 name=multi_long
+```
+
+- Each table seats its own mix of players for the whole game: the learner (60%
+  of seats), past versions (20%), heuristic bots (15%) and random players
+  (5%), with at least one learner per table. Every learner seat trains, and
+  each network only runs on the games where one of its seats is to move.
+- Two passes over each batch instead of four. In 8-minute trials, two passes
+  learned as fast per minute (a pass over 600,000 decisions is most of the
+  time) and three more learning-rate and pass settings did no better.
+- Constant learning rate, decaying over the last 30% of the budget. The run
+  resumes from a checkpoint written every 5 minutes if the PC restarts.
+- Checks every 6 minutes, 8,192 games each. Besides heuristic bots, the
+  checks put the learner at 3- and 4-player tables full of the first run's
+  model, where a fair share is 33% and 25%. The best checkpoint is picked by
+  the average of win rate divided by fair share over the five checks, and the
+  run stops once that has not improved for 40 minutes (after at least 60).
+
+| Minutes | Decisions | vs heuristic, 2p | 3p | 4p | vs first run, 3p | 4p |
+|---|---|---|---|---|---|---|
+| 0 | 0 | 76.5% | 53.6% | 40.3% | 34.0% | 24.5% |
+| 20 | 114M | 77.2% | 54.0% | 42.0% | 34.9% | 25.5% |
+| 40 | 228M | 75.9% | 54.9% | 42.2% | 34.9% | 25.9% |
+| 60 | 341M | 76.6% | 55.7% | 42.3% | 35.2% | 27.5% |
+| 80 | 454M | 76.7% | 54.6% | 42.2% | 36.2% | 26.8% |
+| 100 | 568M | 76.6% | 55.6% | 43.0% | 35.1% | 26.6% |
+| 108 | 608M | 76.5% | 54.9% | 42.7% | 36.0% | 28.4% |
+
+It stopped at 108 minutes: after minute 67 the score rose only by noise-sized
+steps, and the last of them (minute 108) is the checkpoint kept. Most of the
+gain came in the first hour; with this network size, more time on the same
+recipe would add little. All checks: `docs/data/multi_long_history.json`.
+
 ### Results
 
 32,768 games per row; at a shared table the four seats rotate.
 
 | | 2 players | 3 players | 4 players |
 |---|---|---|---|
-| `ppo_multi` vs heuristic bots | 76.3% | 52.9% | 39.9% |
+| `ppo_multi` vs heuristic bots | 76.6% | 55.5% | 43.3% |
 | `ppo_final` (per opponent) vs heuristic bots | 75.9% | 48.3% | 33.1% |
-| `ppo_multi` vs random players | 96.5% | 91.2% | 86.9% |
-| Same table: `ppo_multi` / `ppo_final` | 50.1% / 49.9% | 46.4% / 35.5% (heuristic 18.1%) | 46.2% / 31.9% (heuristic 20.8%, random 1.1%) |
+| `ppo_multi` vs random players | 96.7% | 91.8% | 87.7% |
+| Same table: `ppo_multi` / `ppo_final` | 50.3% / 49.7% | 48.7% / 33.7% (heuristic 17.7%) | 48.4% / 30.1% (heuristic 20.3%, random 1.1%) |
 
-Against Milestone 2 in the original engine (2,000 games each, same settings):
-`ppo_multi` 77.9% (76.0-79.7), `ppo_final` 79.3% (77.5-81.1). The intervals
-overlap, and on the GPU the two are even head to head (50.1%), so fine-tuning
-for more players cost nothing measurable at two.
+What the second run added, measured against the first run's model (32,768
+games per row; `docs/data/multi_long_compare.json`):
 
-- With 4 players the fine-tuned network wins 1.6 times a fair share, against
-  1.3 for the 2-player network with the hand-written rule. Its edge at 4
-  players is now as large as the 2-player agent's edge at 2 (1.5).
-- At a shared 4-player table it wins 46% of games against `ppo_final`'s 32%.
+| | 2 players | 3 players | 4 players |
+|---|---|---|---|
+| vs heuristic bots: second / first run | 76.6% / 76.3% | 55.5% / 52.9% | 43.2% / 39.9% |
+| Second run at a table of first-run models (fair share) | 50.3% (50%) | 35.5% (33.3%) | 27.0% (25%) |
+| Table of second run / first run / `ppo_final` / heuristic | 50.6% / 49.4% | 38.4% / 34.3% / 27.3% | 33.2% / 31.5% / 21.5% / 13.8% |
+
+Against Milestone 2 in the original engine, 10,000 games each: second run
+79.0% (78.2-79.8), first run 78.9% (78.1-79.7). Earlier, with 2,000 games
+each: first run 77.9% (76.0-79.7), `ppo_final` 79.3% (77.5-81.1). The
+intervals overlap, and on the GPU `ppo_multi` and `ppo_final` are even head to
+head (50.3%), so training for more players cost nothing measurable at two.
+
+- With 4 players the fine-tuned network wins 1.7 times a fair share, against
+  1.3 for the 2-player network with the hand-written rule, and more than the
+  2-player agent's edge at 2 (1.5).
+- At a shared 4-player table it wins 48% of games against `ppo_final`'s 30%.
 - Its critic is trained on N-player outcomes, so the web player shows its
   estimate as a real winning chance, and shows the attention: how much it is
   watching each rival.
@@ -163,6 +212,9 @@ Reproduce (on the GPU):
 ```bash
 python -m ludo_rl.train_multi --minutes 30                    # writes runs/multi_ft/best.pt
 cp runs/multi_ft/best.pt models/ppo_multi.pt
+python -m ludo_rl.train_multi --init-from models/ppo_multi.pt --reference models/ppo_multi.pt \
+    --minutes 180 --epochs 2 --eval-minutes 6 --min-minutes 60 --patience 40 name=multi_long
+python -m scripts.compare_multi --new runs/multi_long/best.pt name=cmp   # vs models/ppo_multi.pt
+cp runs/multi_long/best.pt models/ppo_multi.pt
 python scripts/multi_tournament.py -n 32768 --json docs/data/multiplayer.json
-python -m ludo_rl.evaluate models/ppo_multi.pt milestone2 -n 2000
 ```

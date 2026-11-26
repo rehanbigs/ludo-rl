@@ -3,9 +3,9 @@
   "players": 2,
   "agent": "ppo_multi:learned",
   "opponents": "heuristic",
-  "win": 0.7625732421875,
+  "win": 0.765533447265625,
   "fair": 0.5,
-  "captures_per_game": 3.852142333984375,
+  "captures_per_game": 3.88067626953125,
   "games": 32768
  },
  {
@@ -48,9 +48,9 @@
   "players": 2,
   "agent": "ppo_multi:learned",
   "opponents": "random",
-  "win": 0.965362548828125,
+  "win": 0.96661376953125,
   "fair": 0.5,
-  "captures_per_game": 4.84124755859375,
+  "captures_per_game": 4.8369140625,
   "games": 32768
  },
  {
@@ -106,8 +106,8 @@
    "ppo_final:merged"
   ],
   "win": [
-   0.50103759765625,
-   0.49896240234375
+   0.503082275390625,
+   0.496917724609375
   ],
   "games": 32768
  },
@@ -115,9 +115,9 @@
   "players": 3,
   "agent": "ppo_multi:learned",
   "opponents": "heuristic",
-  "win": 0.529144287109375,
+  "win": 0.554931640625,
   "fair": 0.3333333333333333,
-  "captures_per_game": 11.288299560546875,
+  "captures_per_game": 10.717071533203125,
   "games": 32768
  },
  {
@@ -205,9 +205,9 @@
   "players": 3,
   "agent": "ppo_multi:learned",
   "opponents": "random",
-  "win": 0.91204833984375,
+  "win": 0.918365478515625,
   "fair": 0.3333333333333333,
-  "captures_per_game": 10.5272216796875,
+  "captures_per_game": 10.09100341796875,
   "games": 32768
  },
  {
@@ -309,9 +309,9 @@
    "heuristic"
   ],
   "win": [
-   0.46368408203125,
-   0.35504150390625,
-   0.1812744140625
+   0.48687744140625,
+   0.33660888671875,
+   0.176513671875
   ],
   "games": 32768
  },
@@ -334,9 +334,9 @@
   "players": 4,
   "agent": "ppo_multi:learned",
   "opponents": "heuristic",
-  "win": 0.398651123046875,
+  "win": 0.432891845703125,
   "fair": 0.25,
-  "captures_per_game": 23.218292236328125,
+  "captures_per_game": 22.10296630859375,
   "games": 32768
  },
  {
@@ -424,9 +424,9 @@
   "players": 4,
   "agent": "ppo_multi:learned",
   "opponents": "random",
-  "win": 0.8687744140625,
+  "win": 0.877166748046875,
   "fair": 0.25,
-  "captures_per_game": 17.882232666015625,
+  "captures_per_game": 16.973602294921875,
   "games": 32768
  },
  {
@@ -529,10 +529,10 @@
    "random"
   ],
   "win": [
-   0.462188720703125,
-   0.3194580078125,
-   0.20758056640625,
-   0.010772705078125
+   0.4844970703125,
+   0.301483154296875,
+   0.203125,
+   0.010894775390625
   ],
   "games": 32768
  },

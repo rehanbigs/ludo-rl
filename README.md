@@ -25,9 +25,10 @@ winning chance, and how that estimate moved over the game. Details in
 
 **3 and 4 players.** `ppo_multi` is one network for 2, 3 and 4 players: it
 reads each rival with layers taken from PPO final and learns how much each one
-counts. Thirty minutes of fine-tuning on the GPU took its 4-player win rate
-against heuristic bots from 33.1% to 39.9% (fair share 25%) and its 3-player
-rate from 48.3% to 52.9% (fair share 33%), with 2-player strength unchanged.
+counts. Fine-tuning on the GPU (30 minutes, then a 108-minute run) took its
+4-player win rate against heuristic bots from 33.1% to 43.3% (fair share 25%)
+and its 3-player rate from 48.3% to 55.5% (fair share 33%), with 2-player
+strength unchanged.
 See [3 and 4 players](docs/multiplayer.md).
 
 ## Results
@@ -41,7 +42,7 @@ intervals. Ludo is mostly luck, so even random moves win about 15% of the time.
 | Model | vs Milestone 2 | vs heuristic | Head-to-head |
 |---|---|---|---|
 | **`ppo_final`** (PPO, 256×2 network) | **79.5%** (77.7–81.3) | **77.8%** (76.0–79.6) | beats the notebook's best 66.2% |
-| `ppo_multi` (2-4 players, 30-min fine-tune of `ppo_final`) | 77.9% (76.0–79.7) | — | 50.1% vs `ppo_final` (GPU engine, 32,768 games) |
+| `ppo_multi` (2-4 players, fine-tuned from `ppo_final`) | 79.0% (78.2–79.8), 10,000 games | — | 50.3% vs `ppo_final` (GPU engine, 32,768 games) |
 | `ppo_512x3` (PPO, larger network) | 77.1% (75.3–78.9) | 77.0% (75.1–78.7) | 50.9% vs `ppo_final` (GPU engine, 16,384 games) |
 | `td_value_pilot` + lookahead | 78.9% (76.3–81.3) | 75.5% (72.7–78.1) | 1,000 games each |
 | `ppo_gpu_pilot` (36 minutes of training) | 76.8% (74.8–78.5) | 75.4% (73.5–77.3) | 49.0% vs `ppo_final` |

@@ -61,7 +61,7 @@ against 15.9%): whoever wins tends to look lucky, and the agent wins most games.
 
 | Opponent | What it is | vs Milestone 2 |
 |---|---|---|
-| PPO 2–4 players | PPO final fine-tuned on 2-4 player games (the default) | 77.9% |
+| PPO 2–4 players | PPO final fine-tuned on 2-4 player games (the default) | 79.0% |
 | PPO final | Afterstate PPO policy, 425M decisions | 79.5% |
 | TD(λ) + lookahead | Value network that averages over the next roll | 78.9% |
 | PPO 512×3 | Larger network, same recipe | 77.1% |
@@ -77,7 +77,7 @@ rival with shared layers and learns how much each one counts. On the GPU, over
 
 | | 2 players | 3 players | 4 players |
 |---|---|---|---|
-| PPO 2–4 players | 76.3% | 52.9% | 39.9% |
+| PPO 2–4 players | 76.6% | 55.5% | 43.3% |
 | PPO final | 75.9% | 48.3% | 33.1% |
 | TD value (without lookahead) | 70.7% | 45.9% | 32.9% |
 | Fair share | 50% | 33% | 25% |

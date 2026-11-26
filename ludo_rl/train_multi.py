@@ -1,20 +1,26 @@
-"""Fine-tune one network for 2, 3 and 4 players with PPO on the GPU (ludo_rl/multi.py).
+"""Train one network for 2, 3 and 4 players with PPO on the GPU (ludo_rl/multi.py).
 
-    python -m ludo_rl.train_multi --minutes 30
+    python -m ludo_rl.train_multi --minutes 30                                   # from ppo_final
+    python -m ludo_rl.train_multi --init-from models/ppo_multi.pt --minutes 180 \\
+        --reference models/ppo_multi.pt --name multi_long                        # continue, longer
 
-Starts from a 2-player afterstate model (``SeatedActorCritic.from_2p``): at step 0 it plays 2-player
-games exactly like that model, and 3-4 player games by adding up its view of each rival. Training
+Starting from a 2-player afterstate model (``SeatedActorCritic.from_2p``), step 0 plays 2-player
+games exactly like that model and 3-4 player games by adding up its view of each rival; training
 then learns how much each rival counts (attention) and how they combine (mixer).
 
-* games with 2, 3 and 4 players run side by side (``envs``), every decision of every seat the
-  learner controls is a training sample;
-* reward: +1 for the winner, -1/(players-1) for each other player (zero-sum, the 2-player
-  +1/-1 when players = 2), plus potential-based shaping on the race lead over the leading rival;
-* league per game: all seats self-play, or the learner in one seat against past versions,
-  heuristic bots or random players;
-* a wall-clock budget (``minutes``, evaluations included); the learning rate anneals over it;
-* the best checkpoint by win rate against heuristic bots, summed over 2, 3 and 4 players
-  relative to a fair share, is kept as ``best.pt``.
+* games with 2, 3 and 4 players run side by side (``envs``);
+* every seat of every game gets its own player for the whole game: the learner (current
+  network), a past version, a heuristic bot or a random player (``seat_mix``), at least one
+  learner per table. Every decision of a learner seat is a training sample;
+* reward: +1 for the winner, -1/(players-1) for each other player (zero-sum; the 2-player
+  +1/-1), plus potential-based shaping on the race lead over the leading rival;
+* each network runs only on the games where one of its seats is to move;
+* learning rate constant, then linear decay over the last ``decay_frac`` of the budget;
+* checks every ``eval_minutes``: against heuristic bots (2/3/4 players) and, with
+  ``--reference``, at 3- and 4-player tables full of the reference model. ``best.pt`` keeps the
+  best by the mean of win rate / fair share over those; training stops early when that has not
+  improved for ``patience_minutes`` (after ``min_minutes``);
+* ``resume.pt`` every few minutes; an interrupted run continues where it stopped.
 """
 
 from __future__ import annotations
@@ -34,6 +40,7 @@ from torch.distributions import Categorical  # noqa: E402
 from ludo_rl.afterstate import AfterstateActorCritic  # noqa: E402
 from ludo_rl.multi import (MAX_RIVALS, MultiAgent, SeatedActorCritic, VecLudoN, heuristic_multi, pad_rivals,  # noqa: E402
                            play, potential_multi)
+from ludo_rl.resume import save_resume  # noqa: E402
 
 SELF, POOL, HEUR, RAND = 0, 1, 2, 3
 
@@ -42,11 +49,15 @@ SELF, POOL, HEUR, RAND = 0, 1, 2, 3
 class Config:
     name: str = "multi_ft"
     init_from: str = "models/ppo_final.pt"
+    reference: str | None = None
     minutes: float = 30.0
+    min_minutes: float = 60.0
+    patience_minutes: float = 40.0
     envs: dict = field(default_factory=lambda: {2: 4096, 3: 6144, 4: 6144})
     rollout_len: int = 64
     lr: float = 3e-4
-    lr_final_frac: float = 0.3
+    lr_final_frac: float = 0.1
+    decay_frac: float = 0.3
     gamma: float = 0.999
     gae_lambda: float = 0.95
     clip: float = 0.2
@@ -57,12 +68,13 @@ class Config:
     target_kl: float = 0.02
     entropy: float = 0.002
     shaping: float = 0.5
-    opponents: dict = field(default_factory=lambda: {"self": 0.5, "pool": 0.2, "heuristic": 0.25, "random": 0.05})
+    seat_mix: dict = field(default_factory=lambda: {"self": 0.6, "pool": 0.2, "heuristic": 0.15, "random": 0.05})
     pool_every: int = 10
     pool_size: int = 32
     pool_refresh: int = 5
-    eval_every: int = 15
+    eval_minutes: float = 3.5
     eval_games: int = 8192
+    resume_minutes: float = 5.0
     seed: int = 0
     amp: bool = True
     device: str = "cuda"
@@ -74,38 +86,30 @@ def _autocast(cfg, dev):
 
 
 class Rollouts:
-    """All games of every player count, presented to the network as one batch."""
+    """All games of every player count, presented to the networks as one batch."""
 
     def __init__(self, cfg: Config, device):
         self.cfg, self.dev = cfg, device
         self.groups = [VecLudoN(n, p, device) for p, n in sorted(cfg.envs.items())]
         self.N = sum(g.n for g in self.groups)
         self.players = torch.cat([torch.full((g.n,), g.players, device=device) for g in self.groups])
-        w = cfg.opponents
-        kinds = []
-        for g in self.groups:                    # contiguous slices per kind inside every group
-            cuts, start = [], 0
-            for k, name in ((SELF, "self"), (POOL, "pool"), (HEUR, "heuristic"), (RAND, "random")):
-                c = int(round(g.n * w.get(name, 0) / sum(w.values())))
-                kinds.append(torch.full((min(c, g.n - start),), k, device=device))
-                start += min(c, g.n - start)
-            kinds.append(torch.full((g.n - start,), SELF, device=device))
-        self.kind = torch.cat(kinds)
+        w = torch.tensor([cfg.seat_mix.get(k, 0.0) for k in ("self", "pool", "heuristic", "random")], device=device)
+        self.mix = w / w.sum()
         self.ar = torch.arange(self.N, device=device)
-        self.learner_seats = torch.zeros(self.N, 4, dtype=torch.bool, device=device)
-        self._assign_seats(torch.ones(self.N, dtype=torch.bool, device=device))
+        self.seat_kind = torch.full((self.N, 4), SELF, dtype=torch.long, device=device)
+        self._assign(torch.ones(self.N, dtype=torch.bool, device=device))
         self.last = torch.full((self.N, 4), -1, dtype=torch.long, device=device)
         self.phi_last = torch.zeros(self.N, 4, device=device)
-        self.wins = torch.zeros(3, device=device)      # learner wins vs non-self opponents, by players
-        self.games = torch.zeros(3, device=device)
 
-    def _assign_seats(self, mask):
-        one = torch.floor(torch.rand(self.N, device=self.dev) * self.players).long()
-        seats = torch.arange(4, device=self.dev)
-        lone = seats.unsqueeze(0) == one.unsqueeze(1)
-        every = seats.unsqueeze(0) < self.players.unsqueeze(1)
-        new = torch.where((self.kind == SELF).unsqueeze(1), every, lone)
-        self.learner_seats = torch.where(mask.unsqueeze(1), new, self.learner_seats)
+    def _assign(self, mask):
+        """Players for every seat of the games in ``mask``, at least one learner per table."""
+        kind = torch.multinomial(self.mix, self.N * 4, replacement=True).view(self.N, 4)
+        seats = torch.arange(4, device=self.dev).unsqueeze(0)
+        real = seats < self.players.unsqueeze(1)
+        none = ~((kind == SELF) & real).any(1)
+        forced = torch.floor(torch.rand(self.N, device=self.dev) * self.players).long()
+        kind = torch.where(none.unsqueeze(1) & (seats == forced.unsqueeze(1)), SELF, kind)
+        self.seat_kind = torch.where(mask.unsqueeze(1), kind, self.seat_kind)
 
     def view(self):
         parts = [g.view() for g in self.groups]
@@ -130,41 +134,48 @@ class Rollouts:
         for g in self.groups:
             g.reset(fin[i:i + g.n])
             i += g.n
-        self._assign_seats(fin)
+        self._assign(fin)
 
 
 def collect(R: Rollouts, model, pool_net, has_pool, cfg: Config, buf):
-    T, N, dev, ar = cfg.rollout_len, R.N, R.dev, R.ar
-    for k in ("rew", "done", "complete"):
+    T, dev, ar = cfg.rollout_len, R.dev, R.ar
+    for k in ("rew", "done", "complete", "logp", "val"):
         buf[k].zero_()
+    buf["act"].zero_()
     R.last.fill_(-1)
     for t in range(T):
         me, riv, pres, dice, mask, turn = R.view()
         has = mask.any(1)
-        safe_mask = mask | ~has.unsqueeze(1)
+        kind = R.seat_kind[ar, turn]
+        a = torch.zeros(R.N, dtype=torch.long, device=dev)
+        learner = has & (kind == SELF)
+        li = learner.nonzero(as_tuple=True)[0]
         with torch.no_grad(), _autocast(cfg, dev):
-            logits = model.logits(me, riv, pres, dice, safe_mask)
-            val = model.value(me, riv, pres, dice)
-            pool_a = (Categorical(logits=pool_net.logits(me, riv, pres, dice, safe_mask)).sample()
-                      if has_pool else None)
-        dist = Categorical(logits=logits)
-        a_l = dist.sample()
-        a = a_l.clone()
-        if has_pool:
-            a = torch.where(R.kind == POOL, pool_a, a)
-        a = torch.where(R.kind == HEUR, heuristic_multi(me, riv, safe_mask), a)
-        a = torch.where(R.kind == RAND, torch.multinomial(safe_mask.float(), 1).squeeze(1), a)
-        learner = has & R.learner_seats[ar, turn]
-        a = torch.where(learner, a_l, a)
+            if li.numel():
+                dist = Categorical(logits=model.logits(me[li], riv[li], pres[li], dice[li], mask[li]))
+                al = dist.sample()
+                a[li] = al
+                buf["act"][t, li] = al
+                buf["logp"][t, li] = dist.log_prob(al)
+                buf["val"][t, li] = model.value(me[li], riv[li], pres[li], dice[li])
+            pi = (has & (kind == POOL)).nonzero(as_tuple=True)[0]
+            if pi.numel():
+                net = pool_net if has_pool else model
+                a[pi] = Categorical(logits=net.logits(me[pi], riv[pi], pres[pi], dice[pi], mask[pi])).sample()
+        hi = (has & (kind == HEUR)).nonzero(as_tuple=True)[0]
+        if hi.numel():
+            a[hi] = heuristic_multi(me[hi], riv[hi], mask[hi])
+        ri = (has & (kind == RAND)).nonzero(as_tuple=True)[0]
+        if ri.numel():
+            a[ri] = torch.multinomial(mask[ri].float(), 1).squeeze(1)
 
         phi = potential_multi(me, riv, pres)
         prev = R.last[ar, turn]
         close = learner & (prev >= 0)
-        pi = prev.clamp(min=0)
-        buf["rew"].index_put_((pi, ar), torch.where(close, cfg.shaping * (cfg.gamma * phi - R.phi_last[ar, turn]), 0.0), accumulate=True)
-        buf["complete"].index_put_((pi, ar), close.float(), accumulate=True)
-        for k, v in (("me", me), ("riv", riv), ("pres", pres), ("dice", dice), ("mask", mask), ("act", a_l),
-                     ("logp", dist.log_prob(a_l)), ("val", val), ("valid", learner), ("seat", turn)):
+        pc = prev.clamp(min=0)
+        buf["rew"].index_put_((pc, ar), torch.where(close, cfg.shaping * (cfg.gamma * phi - R.phi_last[ar, turn]), 0.0), accumulate=True)
+        buf["complete"].index_put_((pc, ar), close.float(), accumulate=True)
+        for k, v in (("me", me), ("riv", riv), ("pres", pres), ("dice", dice), ("mask", mask), ("valid", learner), ("seat", turn)):
             buf[k][t] = v
         R.last[ar, turn] = torch.where(learner, t, prev)
         R.phi_last[ar, turn] = torch.where(learner, phi, R.phi_last[ar, turn])
@@ -175,16 +186,11 @@ def collect(R: Rollouts, model, pool_net, has_pool, cfg: Config, buf):
         lose = -1.0 / (R.players.float() - 1)
         for s in range(4):
             end = fin & (R.last[:, s] >= 0)
-            li = R.last[:, s].clamp(min=0)
+            ls = R.last[:, s].clamp(min=0)
             out = torch.where(winner == s, 1.0, lose) - cfg.shaping * R.phi_last[:, s]
-            buf["rew"].index_put_((li, ar), torch.where(end, out, 0.0), accumulate=True)
-            buf["done"].index_put_((li, ar), end.float(), accumulate=True)
-            buf["complete"].index_put_((li, ar), end.float(), accumulate=True)
-        scored = fin & (R.kind != SELF)
-        lone_won = R.learner_seats[ar, winner.clamp(min=0)] & scored
-        pidx = (R.players - 2).long()
-        R.games.index_add_(0, pidx, scored.float())
-        R.wins.index_add_(0, pidx, lone_won.float())
+            buf["rew"].index_put_((ls, ar), torch.where(end, out, 0.0), accumulate=True)
+            buf["done"].index_put_((ls, ar), end.float(), accumulate=True)
+            buf["complete"].index_put_((ls, ar), end.float(), accumulate=True)
         R.last[fin] = -1
         R.phi_last[fin] = 0
         R.reset(fin)
@@ -248,16 +254,43 @@ def ppo_update(model, opt, cfg: Config, buf, dev, N):
 
 
 def save(path, model, meta):
+    tmp = Path(str(path) + ".tmp")
     torch.save({"kind": "seated", "model_args": {"hidden": model.hidden, "layers": model.layers},
-                "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()}, "meta": meta}, path)
+                "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()}, "meta": meta}, tmp)
+    os.replace(tmp, path)
 
 
-def evaluate(model, games, dev):
+def load_model(path, dev):
+    ck = torch.load(path, map_location=dev, weights_only=False)
+    if ck["kind"] == "seated":                         # continue a multiplayer model
+        m = SeatedActorCritic(**ck["model_args"]).to(dev)
+        m.load_state_dict(ck["state_dict"])
+        return m
+    base = AfterstateActorCritic(**ck["model_args"])   # start from a 2-player model
+    base.load_state_dict(ck["state_dict"])
+    return SeatedActorCritic.from_2p(base).to(dev)
+
+
+def evaluate(model, ref, games, dev):
+    """Win rates: vs heuristic bots ("h2".."h4") and at tables full of the reference ("r3", "r4")."""
     model.eval()
     ag = MultiAgent(model)
-    res = {p: play([ag] + ["heuristic"] * (p - 1), p, games, dev)[0][0] for p in (2, 3, 4)}
+    res = {f"h{p}": play([ag] + ["heuristic"] * (p - 1), p, games, dev)[0][0] for p in (2, 3, 4)}
+    if ref is not None:
+        rg = MultiAgent(ref)
+        for p in (3, 4):
+            res[f"r{p}"] = play([ag] + [rg] * (p - 1), p, games, dev)[0][0]
     model.train()
     return res
+
+
+def score(e):
+    """Mean win rate relative to a fair share."""
+    return sum(v * int(k[1]) for k, v in e.items()) / len(e)
+
+
+def fmt(e):
+    return " | ".join(f"{k} {100 * v:.1f}%" for k, v in e.items())
 
 
 def train(cfg: Config):
@@ -265,17 +298,22 @@ def train(cfg: Config):
     torch.manual_seed(cfg.seed); random.seed(cfg.seed)
     run = Path(cfg.runs_dir) / cfg.name
     run.mkdir(parents=True, exist_ok=True)
-    (run / "config.json").write_text(json.dumps(asdict(cfg), indent=1, default=str))
-    ck = torch.load(cfg.init_from, map_location=dev, weights_only=False)
-    if ck["kind"] == "seated":                         # continue a multiplayer fine-tune
-        model = SeatedActorCritic(**ck["model_args"]).to(dev)
-        model.load_state_dict(ck["state_dict"])
-    else:                                              # start from a 2-player model
-        base = AfterstateActorCritic(**ck["model_args"]); base.load_state_dict(ck["state_dict"])
-        model = SeatedActorCritic.from_2p(base).to(dev)
+    model = load_model(cfg.init_from, dev)
+    ref = load_model(cfg.reference, dev).eval() if cfg.reference else None
     pool_net = SeatedActorCritic(model.hidden, model.layers).to(dev).eval()
-    pool, has_pool = [], False
     opt = torch.optim.Adam(model.parameters(), lr=cfg.lr, eps=1e-5)
+    state = {"update": 0, "samples": 0, "elapsed": 0.0, "best": -1.0, "best_at": 0.0, "hist": [], "pool": []}
+    if (run / "resume.pt").exists():
+        ck = torch.load(run / "resume.pt", map_location=dev, weights_only=False)
+        model.load_state_dict(ck["model"]); opt.load_state_dict(ck["opt"]); state = ck["state"]
+        print(f"resumed {cfg.name} at update {state['update']}, {state['elapsed']:.1f} min", flush=True)
+    else:
+        (run / "config.json").write_text(json.dumps(asdict(cfg), indent=1, default=str))
+    pool = state["pool"]
+    has_pool = False
+    if pool:
+        pool_net.load_state_dict(random.choice(pool)); has_pool = True
+
     R = Rollouts(cfg, dev)
     T, N = cfg.rollout_len, R.N
     buf = {"me": torch.zeros(T, N, 4, dtype=torch.long, device=dev),
@@ -289,55 +327,93 @@ def train(cfg: Config):
     for k in ("logp", "val", "rew", "done", "complete"):
         buf[k] = torch.zeros(T, N, device=dev)
 
-    t0 = time.time()
-    hist = []
-    e0 = evaluate(model, cfg.eval_games, dev)
-    score = lambda e: sum(e[p] * p for p in e)  # noqa: E731  (win rate / fair share, summed)
-    best = score(e0)
-    save(run / "best.pt", model, {"update": 0, "eval": e0})
-    hist.append({"update": 0, "minutes": 0, "samples": 0, "eval": e0})
-    print(f"start: vs heuristic 2p {100 * e0[2]:.1f}% | 3p {100 * e0[3]:.1f}% | 4p {100 * e0[4]:.1f}%", flush=True)
-    upd, samples = 0, 0
-    while (time.time() - t0) / 60 < cfg.minutes:
-        frac = min(1.0, (time.time() - t0) / 60 / cfg.minutes)
+    t0 = time.time() - state["elapsed"] * 60
+    minutes = lambda: (time.time() - t0) / 60  # noqa: E731
+
+    def checkpoint():
+        state["elapsed"] = minutes()
+        state["pool"] = pool
+        save_resume(run, model, opt, state)
+
+    def check():
+        e = evaluate(model, ref, cfg.eval_games, dev)
+        rec = {"update": state["update"], "minutes": round(minutes(), 2), "samples": state["samples"], "eval": e, "score": score(e)}
+        state["hist"].append(rec)
+        (run / "history.json").write_text(json.dumps(state["hist"], indent=1))
+        tag = ""
+        if score(e) > state["best"]:
+            state["best"], state["best_at"] = score(e), minutes()
+            save(run / "best.pt", model, rec)
+            tag = "  (best)"
+        print(f"{minutes():6.1f} min  {state['samples'] / 1e6:6.0f}M decisions  {fmt(e)}  score {score(e):.3f}{tag}", flush=True)
+
+    if not state["hist"]:
+        check()
+    last_eval = last_resume = minutes()
+    stop = ""
+    while True:
+        m = minutes()
+        if m >= cfg.minutes:
+            stop = "budget"
+            break
+        if m >= cfg.min_minutes and m - state["best_at"] >= cfg.patience_minutes:
+            stop = f"no improvement for {cfg.patience_minutes:.0f} min"
+            break
+        frac = m / cfg.minutes
+        start = 1 - cfg.decay_frac
+        lr = cfg.lr if frac < start else cfg.lr * (1 - (1 - cfg.lr_final_frac) * (frac - start) / cfg.decay_frac)
         for g in opt.param_groups:
-            g["lr"] = cfg.lr * (1 - (1 - cfg.lr_final_frac) * frac)
+            g["lr"] = lr
         model.eval()
         collect(R, model, pool_net, has_pool, cfg, buf)
         model.train()
         st = ppo_update(model, opt, cfg, buf, dev, N)
-        upd += 1
-        samples += st["samples"]
-        if upd % cfg.pool_every == 0:
+        state["update"] += 1
+        state["samples"] += st["samples"]
+        u = state["update"]
+        if u % cfg.pool_every == 0:
             pool.append({k: v.detach().clone() for k, v in model.state_dict().items()})
-            pool = pool[-cfg.pool_size:]
-        if pool and upd % cfg.pool_refresh == 0:
+            del pool[:-cfg.pool_size]
+        if pool and u % cfg.pool_refresh == 0:
             pool_net.load_state_dict(random.choice(pool)); has_pool = True
-        if upd % cfg.eval_every == 0:
-            e = evaluate(model, cfg.eval_games, dev)
-            m = (time.time() - t0) / 60
-            rec = {**st, "update": upd, "minutes": round(m, 2), "samples": samples, "eval": e}
-            hist.append(rec)
-            (run / "history.json").write_text(json.dumps(hist, indent=1))
-            tag = ""
-            if score(e) > best:
-                best = score(e); save(run / "best.pt", model, rec); tag = "  (best)"
-            print(f"{m:5.1f} min, update {upd}, {samples / 1e6:.0f}M samples: vs heuristic 2p {100 * e[2]:.1f}% | "
-                  f"3p {100 * e[3]:.1f}% | 4p {100 * e[4]:.1f}% | kl {st['kl']:.4f} ent {st['ent']:.2f}{tag}", flush=True)
-    save(run / "last.pt", model, {"update": upd, "samples": samples})
-    print(f"done: {upd} updates, {samples / 1e6:.0f}M samples in {(time.time() - t0) / 60:.1f} min; best -> {run / 'best.pt'}")
+        if minutes() - last_eval >= cfg.eval_minutes:
+            check()
+            last_eval = minutes()
+        if minutes() - last_resume >= cfg.resume_minutes:
+            checkpoint()
+            last_resume = minutes()
+    check()
+    checkpoint()
+    save(run / "last.pt", model, {"update": state["update"], "samples": state["samples"]})
+    (run / "DONE").write_text(stop + "\n")
+    print(f"done ({stop}): {state['update']} updates, {state['samples'] / 1e6:.0f}M decisions in {minutes():.1f} min; "
+          f"best score {state['best']:.3f} at {state['best_at']:.0f} min -> {run / 'best.pt'}", flush=True)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--minutes", type=float, default=30.0)
     ap.add_argument("--name", default="multi_ft")
+    ap.add_argument("--init-from", default="models/ppo_final.pt", help="2-player model, or a seated checkpoint to continue")
+    ap.add_argument("--reference", help="seated or 2-player model to measure progress against at 3-4 player tables")
     ap.add_argument("--envs", type=int, nargs=3, metavar=("N2", "N3", "N4"))
     ap.add_argument("--eval-games", type=int, default=8192)
-    ap.add_argument("--init-from", default="models/ppo_final.pt", help="2-player model, or a seated checkpoint to continue")
-    ap.add_argument("--lr-final-frac", type=float, default=0.3, help="learning rate at the end, as a fraction of the start")
+    ap.add_argument("--eval-minutes", type=float, default=3.5)
+    ap.add_argument("--min-minutes", type=float, default=60.0)
+    ap.add_argument("--patience", type=float, default=40.0, help="minutes without a new best before stopping")
+    ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--epochs", type=int, default=4, help="passes over each batch of games")
+    ap.add_argument("overrides", nargs="*", help="name=<run> (as passed by scripts/supervise.sh)")
     a = ap.parse_args(argv)
-    cfg = Config(minutes=a.minutes, name=a.name, eval_games=a.eval_games, init_from=a.init_from, lr_final_frac=a.lr_final_frac)
+    name = a.name
+    for o in a.overrides:
+        k, _, v = o.partition("=")
+        if k != "name":
+            raise SystemExit(f"unknown override {o!r}")
+        name = v
+    cfg = Config(minutes=a.minutes, name=name, eval_games=a.eval_games, init_from=a.init_from, reference=a.reference,
+                 eval_minutes=a.eval_minutes, min_minutes=a.min_minutes, patience_minutes=a.patience, lr=a.lr,
+                 epochs=a.epochs)
     if a.envs:
         cfg.envs = {2: a.envs[0], 3: a.envs[1], 4: a.envs[2]}
     train(cfg)

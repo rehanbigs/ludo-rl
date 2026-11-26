@@ -352,7 +352,11 @@ class _SetHead(nn.Module):
             nn.init.zeros_(m.bias)
 
     def forward(self, x, present):
-        h = self.trunk(x)                                       # [B, 3, H]
+        # the shared layers run only on real rivals (a 2-player row has one, not three)
+        b, k = present.nonzero(as_tuple=True)
+        hp = self.trunk(x[b, k])
+        h = torch.zeros(*present.shape, hp.shape[-1], dtype=hp.dtype, device=hp.device)
+        h[b, k] = hp                                            # [B, 3, H]
         s = self.out(h).squeeze(-1).float()                     # [B, 3]
         w = torch.softmax(self.attn(h).squeeze(-1).float().masked_fill(~present, -1e9), -1)
         k = present.sum(-1).float()

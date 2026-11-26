@@ -1,0 +1,166 @@
+{
+ "new": "ppo_multi (180-min run, best checkpoint at 108 min)",
+ "old": "ppo_multi (30-min run)",
+ "gpu": [
+  {
+   "players": 2,
+   "agent": "new",
+   "vs": "heuristic",
+   "win": 0.765533447265625,
+   "captures": 3.88067626953125
+  },
+  {
+   "players": 2,
+   "agent": "new",
+   "vs": "random",
+   "win": 0.96661376953125,
+   "captures": 4.8369140625
+  },
+  {
+   "players": 2,
+   "agent": "old",
+   "vs": "heuristic",
+   "win": 0.762542724609375,
+   "captures": 3.898651123046875
+  },
+  {
+   "players": 2,
+   "agent": "old",
+   "vs": "random",
+   "win": 0.9658203125,
+   "captures": 4.844085693359375
+  },
+  {
+   "players": 2,
+   "agent": "new",
+   "vs": "old",
+   "win": 0.5029296875,
+   "fair": 0.5
+  },
+  {
+   "players": 2,
+   "agent": "mixed table",
+   "seats": [
+    "new",
+    "old"
+   ],
+   "win": [
+    0.505706787109375,
+    0.494293212890625
+   ]
+  },
+  {
+   "players": 3,
+   "agent": "new",
+   "vs": "heuristic",
+   "win": 0.55487060546875,
+   "captures": 10.72320556640625
+  },
+  {
+   "players": 3,
+   "agent": "new",
+   "vs": "random",
+   "win": 0.9200439453125,
+   "captures": 10.132720947265625
+  },
+  {
+   "players": 3,
+   "agent": "old",
+   "vs": "heuristic",
+   "win": 0.529388427734375,
+   "captures": 11.322052001953125
+  },
+  {
+   "players": 3,
+   "agent": "old",
+   "vs": "random",
+   "win": 0.9110107421875,
+   "captures": 10.534332275390625
+  },
+  {
+   "players": 3,
+   "agent": "new",
+   "vs": "old",
+   "win": 0.354705810546875,
+   "fair": 0.3333333333333333
+  },
+  {
+   "players": 3,
+   "agent": "mixed table",
+   "seats": [
+    "new",
+    "old",
+    "ppo_final"
+   ],
+   "win": [
+    0.38385009765625,
+    0.34320068359375,
+    0.27294921875
+   ]
+  },
+  {
+   "players": 4,
+   "agent": "new",
+   "vs": "heuristic",
+   "win": 0.431732177734375,
+   "captures": 22.142059326171875
+  },
+  {
+   "players": 4,
+   "agent": "new",
+   "vs": "random",
+   "win": 0.875732421875,
+   "captures": 16.984344482421875
+  },
+  {
+   "players": 4,
+   "agent": "old",
+   "vs": "heuristic",
+   "win": 0.398590087890625,
+   "captures": 23.282806396484375
+  },
+  {
+   "players": 4,
+   "agent": "old",
+   "vs": "random",
+   "win": 0.86700439453125,
+   "captures": 17.9066162109375
+  },
+  {
+   "players": 4,
+   "agent": "new",
+   "vs": "old",
+   "win": 0.270294189453125,
+   "fair": 0.25
+  },
+  {
+   "players": 4,
+   "agent": "mixed table",
+   "seats": [
+    "new",
+    "old",
+    "ppo_final",
+    "heuristic"
+   ],
+   "win": [
+    0.332427978515625,
+    0.31463623046875,
+    0.214569091796875,
+    0.13836669921875
+   ]
+  }
+ ],
+ "m2": {
+  "new": {
+   "won": 7902,
+   "games": 10000,
+   "win": 0.7902
+  },
+  "old": {
+   "won": 7892,
+   "games": 10000,
+   "win": 0.7892
+  }
+ },
+ "games": 32768
+}
