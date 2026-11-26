@@ -83,7 +83,7 @@ LayerNorm actor-critic + running mean/std normalisation of inputs. 29 M steps,
 *without* input normalisation and 61.4 % once the evaluation normalised inputs
 like training did — the first sign that the missing statistics matter. Encoder lost too.
 
-## 7. 82-dim league (`ppo82_league`) — cell 75 ⭐
+## 7. 82-dim league (`ppo82_league`) — cell 75
 
 The final architecture: `features.v2` (82 dims), `mlp_ln` actor-critic, obs
 normalisation, reward `features.shaped_reward`, 64 envs × 1024 steps, 8 epochs

@@ -1,0 +1,71 @@
+{
+  "final_run": "long_h256",
+  "note": "Reference (CPU) engine, seats alternated, sampled play unless noted; 95% Wilson intervals",
+  "vs_milestone2": [
+    {
+      "name": "Random moves",
+      "win_rate": 0.1495,
+      "ci95": [
+        0.135,
+        0.166
+      ]
+    },
+    {
+      "name": "Heuristic bot",
+      "win_rate": 0.5115,
+      "ci95": [
+        0.49,
+        0.533
+      ]
+    },
+    {
+      "name": "Notebook PPO, 37 inputs",
+      "win_rate": 0.522,
+      "ci95": [
+        0.5,
+        0.544
+      ]
+    },
+    {
+      "name": "Notebook PPO, 82 inputs (previous best)",
+      "win_rate": 0.642,
+      "ci95": [
+        0.621,
+        0.663
+      ]
+    },
+    {
+      "name": "New PPO, 36-minute pilot",
+      "win_rate": 0.768,
+      "ci95": [
+        0.748,
+        0.785
+      ]
+    },
+    {
+      "name": "New PPO 512x3",
+      "win_rate": 0.7715,
+      "ci95": [
+        0.753,
+        0.789
+      ]
+    },
+    {
+      "name": "TD(λ) + lookahead (1,000 games)",
+      "win_rate": 0.789,
+      "ci95": [
+        0.763,
+        0.813
+      ]
+    },
+    {
+      "name": "New PPO 256x2 (final model)",
+      "win_rate": 0.7955,
+      "ci95": [
+        0.777,
+        0.813
+      ],
+      "highlight": true
+    }
+  ]
+}
