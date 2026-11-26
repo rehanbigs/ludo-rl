@@ -1,0 +1,27 @@
+# Improved PPO on the batched GPU engine (ludo_rl.train_gpu).
+# Afterstate policy (chooses die + piece), +-1 outcome reward with potential-based
+# race shaping, minibatch PPO, league of self / past selves / heuristic / random.
+# ~140k learner steps/s on an RTX 5060 Ti.
+name: ppo_gpu
+hidden: 256
+layers: 2
+total_steps: 2_000_000_000   # env ticks (~43% are learner decisions)
+num_envs: 16384
+rollout_len: 64
+lr: 1.0e-3                 # pilot: 1e-3 > 3e-4 (74.8% vs 73.1% vs heuristic at 128M steps)
+lr_final_frac: 0.1
+gamma: 0.999
+gae_lambda: 0.95
+epochs: 4
+minibatch_size: 32768
+target_kl: 0.03
+entropy_start: 0.01
+entropy_end: 0.001
+shaping: 0.5
+random_seat: true
+opponents: {self: 0.5, pool: 0.3, heuristic: 0.15, random: 0.05}
+pool_every: 10
+pool_size: 64
+pool_refresh: 5
+eval_every: 25
+eval_games: 16384

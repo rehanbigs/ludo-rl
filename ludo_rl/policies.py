@@ -175,6 +175,11 @@ def make_policy(spec: str, greedy: bool = False, device: str = "cpu", norm: str 
     if key in ("milestone2", "m2"):
         return load_milestone2()
     if Path(spec).exists():
+        ckpt = torch.load(spec, map_location="cpu", weights_only=False)
+        if isinstance(ckpt, dict) and ckpt.get("kind") == "afterstate":
+            from ludo_rl.afterstate import AfterstatePolicy
+
+            return AfterstatePolicy.load(spec, greedy=greedy)
         return PPOPolicy(spec, greedy=greedy, device=device, norm=norm)
     raise ValueError(f"unknown policy {spec!r}: use random|heuristic|milestone2|<checkpoint path>")
 
