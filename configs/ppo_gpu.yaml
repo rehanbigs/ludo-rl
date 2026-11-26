@@ -5,7 +5,7 @@
 name: ppo_gpu
 hidden: 256
 layers: 2
-total_steps: 2_000_000_000   # env ticks (~43% are learner decisions)
+total_steps: 1_000_000_000   # env ticks (~43% are learner decisions); ~1.1 h alone on an RTX 5060 Ti
 num_envs: 16384
 rollout_len: 64
 lr: 1.0e-3                 # pilot: 1e-3 > 3e-4 (74.8% vs 73.1% vs heuristic at 128M steps)

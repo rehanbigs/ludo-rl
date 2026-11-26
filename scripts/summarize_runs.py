@@ -14,6 +14,6 @@ for run in map(Path, sys.argv[1:]):
           f"{last['time'] / 60:.0f} min, {last.get('learner_sps', 0):,} learner steps/s")
     for r in rows:
         if "eval/heuristic" in r:
+            extra = "  ".join(f"{k} {r[k]:.4f}" for k in ("kl", "explained_var", "entropy", "loss") if k in r)
             print(f"   {r['learner_steps'] / 1e6:6.0f}M  vs heuristic {100 * r['eval/heuristic']:5.1f}%  "
-                  f"vs random {100 * r['eval/random']:5.1f}%  kl {r['kl']:.4f}  expl.var {r['explained_var']:.2f}  "
-                  f"entropy {r['entropy']:.3f}")
+                  f"vs random {100 * r['eval/random']:5.1f}%  {extra}")
