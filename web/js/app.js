@@ -23,6 +23,7 @@
     starter: stored("starter", "human"),
     style: stored("style", "greedy"),
     pace: stored("pace", "normal"),
+    start: stored("start", "0"),
   };
   const save = (k) => localStorage.setItem(`ludo.${k}`, settings[k]);
   const zero = () => [0, 0, 0, 0, 0, 0];
@@ -361,7 +362,7 @@
     const n0 = s.dice[RED].reduce((a, b) => a + b, 0), n1 = s.dice[YELLOW].reduce((a, b) => a + b, 0);
     const who = (seat) => (watching() ? COLOR_NAME[seat] : seat === RED ? "You" : "The agent");
     $("dice-note").textContent = (n0 + n1
-      ? `${who(RED)} ${watching() ? "has" : "have"} rolled ${n0} dice, ${who(YELLOW).toLowerCase()} ${n1}. Small samples swing a lot. `
+      ? `This game: ${who(RED).toLowerCase()} ${watching() || who(RED) !== "You" ? "has" : "have"} rolled ${n0} ${n0 === 1 ? "die" : "dice"}, ${who(YELLOW).toLowerCase()} ${n1}. Small samples swing a lot. `
       : "") + "Both sides roll the same fair die, from the browser's cryptographic generator. A fair die averages 3.5 with 16.7% sixes";
   }
 
@@ -477,7 +478,7 @@
       t.textContent = `${p * 100}%`;
     }
     const tl = el("text", { class: "axis", x: W - padR, y: H - 2, "text-anchor": "end" }, svg);
-    tl.textContent = N ? `${N} decisions` : "";
+    tl.textContent = N ? `${N} decision${N === 1 ? "" : "s"}` : "";
     if (!N) return;
     const pts = decisions.map((d, i) => [x(i), y(d.estimate)]);
     const series = [RED, YELLOW].map((s) => decisions.map((d, i) => (d.seat === s ? i : -1)).filter((i) => i >= 0));
@@ -516,7 +517,7 @@
 
   function chartSummary(final = false) {
     if (!decisions.length) return;
-    if (!final) { $("chart-note").textContent = `${decisions.length} decisions so far. Click a point to see one`; return; }
+    if (!final) { $("chart-note").textContent = `${decisions.length} decision${decisions.length === 1 ? "" : "s"} so far. Click a point to see one`; return; }
     const parts = [];
     for (const s of agentSeats()) {
       const est = decisions.filter((d) => d.seat === s).map((d) => d.estimate);
@@ -828,7 +829,8 @@
     for (const seat of [RED, YELLOW]) $(`chip-${seat}`).textContent = watching() ? `${COLOR_NAME[seat]} · ${nameOf(seat)}` : nameOf(seat);
 
     const start = settings.starter === "random" ? (Math.random() < 0.5 ? RED : YELLOW) : settings.starter === "agent" ? YELLOW : RED;
-    game = new L.Game({ startTurn: start, onRoll: countDice });
+    session[settings.mode].dice = [zero(), zero()];          // dice statistics are per game; wins are per session
+    game = new L.Game({ startTurn: start, onRoll: countDice, piecesOut: Number(settings.start) });
     revealed = false;
     selectedDie = null;
     layoutPieces();
@@ -868,6 +870,7 @@
     bindSegmented("mode", "mode", newGame);
     bindSegmented("assign", "assign", renderOpponents);
     bindSegmented("starter", "starter", newGame);
+    bindSegmented("start", "start", newGame);
     bindSegmented("style", "style");
     bindSegmented("pace", "pace");
     $("roll").addEventListener("click", onPrimary);

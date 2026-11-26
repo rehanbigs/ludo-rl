@@ -29,14 +29,16 @@
   }
 
   class Game {
-    /** @param {object} opts { rng, startTurn, rollProvider, onRoll }
+    /** @param {object} opts { rng, startTurn, rollProvider, onRoll, piecesOut }
      *  rng: optional seeded generator for tests; by default dice come from fairDie().
      *  onRoll(player, dice, forfeited): called for every roll, for dice statistics. */
     constructor(opts = {}) {
       this.die = opts.rng ? () => 1 + Math.floor(opts.rng() * 6) : fairDie;
       this.rollProvider = opts.rollProvider || null;
       this.onRoll = opts.onRoll || null;
-      this.pos = [[-1, -1, -1, -1], [-1, -1, -1, -1]];
+      // piecesOut: how many pieces each player starts with on its start square (0 = standard game)
+      const out = Math.max(0, Math.min(4, opts.piecesOut || 0));
+      this.pos = [0, 1].map(() => [0, 1, 2, 3].map((i) => (i < out ? 0 : -1)));
       this.turn = opts.startTurn || 0;
       this.done = false;
       this.winner = -1;

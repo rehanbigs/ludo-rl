@@ -45,6 +45,15 @@
         </div>
       </section>
 
+      <section class="group">
+        <h2>Pieces out at start</h2>
+        <div class="segmented" id="start" role="radiogroup" aria-label="Pieces out at start">
+          <button role="radio" data-value="0">None</button>
+          <button role="radio" data-value="1">One each</button>
+          <button role="radio" data-value="4">All</button>
+        </div>
+      </section>
+
       <section class="group" id="style-group">
         <h2>Agents pick</h2>
         <div class="segmented" id="style" role="radiogroup" aria-label="How agents pick their move">
@@ -62,10 +71,13 @@
         </div>
       </section>
 
-      <section class="group" aria-label="This session">
-        <h2>This session</h2>
+      <section class="group" aria-label="Score and dice">
+        <div class="group-head">
+          <h2>Score and dice</h2>
+          <span class="meta">dice per game</span>
+        </div>
         <table class="session">
-          <thead><tr><th></th><th>Wins</th><th>Avg die</th><th>Sixes</th></tr></thead>
+          <thead><tr><th></th><th title="Games won this session">Wins</th><th title="Average die this game">Avg die</th><th title="Share of sixes this game">Sixes</th></tr></thead>
           <tbody>
             <tr><td><span class="dot dot-you"></span><span id="name-0">You</span></td><td class="num" id="wins-0">0</td><td class="num" id="avg-0">–</td><td class="num" id="six-0">–</td></tr>
             <tr><td><span class="dot dot-agent"></span><span id="name-1">Agent</span></td><td class="num" id="wins-1">0</td><td class="num" id="avg-1">–</td><td class="num" id="six-1">–</td></tr>

@@ -29,6 +29,11 @@ Open `index.html` by double-clicking it. It works offline.
   resume with the main button or Space; Fastest pace finishes a game in about a
   minute.
 
+- **Pieces out at start**: begin with no pieces out (the standard game), one
+  piece each on its start square, or all four, to skip the opening.
+- "Score and dice" keeps wins for the session and resets the dice statistics at
+  every new game.
+
 ## Are the dice fair?
 
 Yes. Every die, yours and the agent's, comes from one function (`fairDie` in
@@ -97,6 +102,7 @@ python scripts/export_web.py
 node web/tests/parity.test.js   # JS engine and networks match the Python code
 node web/tests/games.test.js    # full games for every opponent: legal moves, timing
 node web/tests/dice.test.js     # the die is uniform and both sides get the same dice
+node web/tests/board.test.js    # drawing paths trace the board: no jumps, home lanes clean
 ```
 
 The parity test replays 40 recorded games move by move with the same dice, and
