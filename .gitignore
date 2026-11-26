@@ -21,3 +21,4 @@ third_party/*
 legacy/
 results/
 logs/
+/supervise.list

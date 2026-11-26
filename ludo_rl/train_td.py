@@ -36,6 +36,7 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 from ludo_rl.afterstate import ENC_DIM, _mlp, apply_moves, encode  # noqa: E402
 from ludo_rl.gpu_env import VecLudo  # noqa: E402
+from ludo_rl.resume import load_resume, save_resume  # noqa: E402
 from ludo_rl.train_gpu import _autocast, evaluate_gpu  # noqa: E402
 
 
@@ -91,6 +92,8 @@ class Config:
     gpu_mem_fraction: float | None = None
     runs_dir: str = "runs"
     init_from: str | None = None
+    resume: bool = True
+    resume_every: int = 20
 
     @classmethod
     def from_yaml(cls, path, overrides):
@@ -226,12 +229,16 @@ def train(cfg: Config) -> Path:
            "term": z(dt=torch.bool)}
 
     updates = max(1, cfg.total_steps // (T * N))
-    best = -1.0
-    samples = 0
+    best, samples, start, time_offset = -1.0, 0, 1, 0.0
+    state = load_resume(run, model, opt, device) if cfg.resume else None
+    if state:
+        start, samples = state["update"] + 1, state["learner_steps"]
+        best, time_offset = state["best"], state.get("time", 0.0)
+        print(f"resuming {run} at update {start} ({samples / 1e6:.0f}M samples, best {best:.3f})")
     log = (run / "metrics.jsonl").open("a")
-    pbar = tqdm(total=updates * T * N, unit="tick", unit_scale=True, dynamic_ncols=True)
-    t0 = time.time()
-    for u in range(1, updates + 1):
+    pbar = tqdm(total=updates * T * N, initial=(start - 1) * T * N, unit="tick", unit_scale=True, dynamic_ncols=True)
+    t0 = time.time() - time_offset
+    for u in range(start, updates + 1):
         frac = (u - 1) / max(updates - 1, 1)
         for g in opt.param_groups:
             g["lr"] = cfg.lr * (1 - frac * (1 - cfg.lr_final_frac))
@@ -263,9 +270,12 @@ def train(cfg: Config) -> Path:
         save(run / "latest.pt", model, {"learner_steps": samples, "config": cfg.name})
         log.write(json.dumps(rec) + "\n")
         log.flush()
+        if u % cfg.resume_every == 0:
+            save_resume(run, model, opt, {"update": u, "learner_steps": samples, "best": best, "time": el})
         pbar.update(T * N)
     pbar.close()
     log.close()
+    (run / "DONE").write_text(f"finished at update {updates}, {samples} samples\n")
     return run
 
 

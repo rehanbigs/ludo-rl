@@ -41,6 +41,7 @@ from tqdm import tqdm
 from ludo_rl.afterstate import AfterstateActorCritic, potential
 from ludo_rl.game import SAFE_SQUARES
 from ludo_rl.gpu_env import VecLudo
+from ludo_rl.resume import load_resume, save_resume
 
 SELF, POOL, HEUR, RAND = 0, 1, 2, 3
 KINDS = {"self": SELF, "pool": POOL, "heuristic": HEUR, "random": RAND}
@@ -84,6 +85,8 @@ class Config:
     device: str = "cuda"
     runs_dir: str = "runs"
     init_from: str | None = None
+    resume: bool = True                 # continue runs/<name> if it was interrupted
+    resume_every: int = 20              # updates between resume.pt saves
 
     @classmethod
     def from_yaml(cls, path, overrides):
@@ -389,12 +392,18 @@ def train(cfg: Config) -> Path:
     buf = make_buffers(T, N, device)
 
     updates = max(1, cfg.total_steps // (T * N))
-    best = -1.0
+    best, learner_steps, start, time_offset = -1.0, 0, 1, 0.0
+    state = load_resume(run, model, opt, device) if cfg.resume else None
+    if state:
+        start, learner_steps = state["update"] + 1, state["learner_steps"]
+        best, time_offset = state["best"], state.get("time", 0.0)
+        league.pool = state.get("pool", [])
+        league.refresh()
+        print(f"resuming {run} at update {start} ({learner_steps / 1e6:.0f}M learner steps, best {best:.3f})")
     log = (run / "metrics.jsonl").open("a")
-    pbar = tqdm(total=updates * T * N, unit="tick", unit_scale=True, dynamic_ncols=True)
-    t0 = time.time()
-    learner_steps = 0
-    for u in range(1, updates + 1):
+    pbar = tqdm(total=updates * T * N, initial=(start - 1) * T * N, unit="tick", unit_scale=True, dynamic_ncols=True)
+    t0 = time.time() - time_offset
+    for u in range(start, updates + 1):
         frac = (u - 1) / max(updates - 1, 1)
         for g in opt.param_groups:
             g["lr"] = cfg.lr * (1 - frac * (1 - cfg.lr_final_frac))
@@ -441,11 +450,15 @@ def train(cfg: Config) -> Path:
         save(run / "latest.pt", model, {"learner_steps": learner_steps, "config": cfg.name, "shaping": cfg.shaping})
         log.write(json.dumps(rec) + "\n")
         log.flush()
+        if u % cfg.resume_every == 0:
+            save_resume(run, model, opt, {"update": u, "learner_steps": learner_steps, "best": best,
+                                          "time": el, "pool": league.pool})
         pbar.update(T * N)
         twr = rec["train_win_rate"]
         pbar.set_description(f"train win {100 * twr:.1f}%" if twr is not None else "")
     pbar.close()
     log.close()
+    (run / "DONE").write_text(f"finished at update {updates}, {learner_steps} learner steps\n")
     return run
 
 

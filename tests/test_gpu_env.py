@@ -176,3 +176,18 @@ def test_td_trainer_smoke_and_value_players(tmp_path):
 
         play_game(Check(), HeuristicPolicy())
         play_game(RandomPolicy(), Check())
+
+
+def test_gpu_trainer_resumes_after_interruption(tmp_path):
+    import json as _json
+
+    base = dict(name="res", runs_dir=str(tmp_path), device="cpu", amp=False, hidden=32, layers=1, num_envs=16,
+                rollout_len=8, minibatch_size=64, pool_every=1, pool_refresh=1, eval_every=2, eval_games=16,
+                resume_every=2)
+    run = train(Config(**base, total_steps=16 * 8 * 4))            # 4 updates, resume.pt at 2 and 4
+    (run / "DONE").unlink()
+    # simulate a crash after update 4 by extending the target and continuing
+    train(Config(**base, total_steps=16 * 8 * 6))
+    rows = [_json.loads(x) for x in (run / "metrics.jsonl").read_text().splitlines()]
+    assert [r["update"] for r in rows] == [1, 2, 3, 4, 5, 6]
+    assert (run / "DONE").exists()
