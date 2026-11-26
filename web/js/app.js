@@ -1,38 +1,59 @@
 /* Ludo RL web player: board rendering, turn flow, agent insight and dice statistics.
- * Each seat (0 = red, 1 = yellow) is controlled either by the person playing or by an agent:
- *   "play"  mode: red is you, yellow is the chosen opponent
- *   "watch" mode: both seats are agents */
+ * 2, 3 or 4 players. Seat k is the k-th colour in turn order (red, green, yellow, blue; with two
+ * players red and yellow). Each seat is the person playing or an agent:
+ *   "play"  mode: red is you, every other colour is an agent
+ *   "watch" mode: every colour is an agent */
 (function () {
   "use strict";
   const L = globalThis.LudoRL;
   const DATA = globalThis.LUDO_DATA;
   const SVGNS = "http://www.w3.org/2000/svg";
-  const RED = 0, YELLOW = 1;
-  const COLOR_NAME = ["Red", "Yellow"];
-  const LINE = ["#d65a45", "#e0a83a"];
+  const RED = 0;                            // the person's seat in play mode
+  const COLORS = ["red", "green", "yellow", "blue"];
+  const SEAT_COLORS = { 2: ["red", "yellow"], 3: ["red", "green", "yellow"], 4: ["red", "green", "yellow", "blue"] };
+  const NAME = { red: "Red", green: "Green", yellow: "Yellow", blue: "Blue" };
+  // series colours, validated for the dark surface (all pairs, colour-vision deficiencies included)
+  const LINE = { red: "#c8434b", green: "#1fa08a", yellow: "#c69229", blue: "#7a8ee6" };
   const $ = (id) => document.getElementById(id);
 
   // ------------------------------------------------------------------ state
   const stored = (k, d) => localStorage.getItem(`ludo.${k}`) || d;
   const settings = {
     mode: stored("mode", "play"),
-    opponent: stored("opponent", "ppo_final"),
-    red: stored("red", "ppo_final"),
-    yellow: stored("yellow", "td_search"),
-    assign: stored("assign", "red"),
-    starter: stored("starter", "human"),
+    players: stored("players", "2"),
+    assign: stored("assign", "yellow"),
+    starter: stored("starter", "red"),
     style: stored("style", "greedy"),
     pace: stored("pace", "normal"),
     start: stored("start", "0"),
   };
+  if (settings.starter === "human") settings.starter = "red";       // values from the 2-player version
+  if (settings.starter === "agent") settings.starter = "yellow";
+  // the model behind each colour, per mode
+  const picks = {
+    play: {
+      green: stored("play.green", "ppo_512x3"),
+      yellow: stored("play.yellow", stored("opponent", "ppo_final")),
+      blue: stored("play.blue", "td_search"),
+    },
+    watch: {
+      red: stored("watch.red", stored("red", "ppo_final")),
+      green: stored("watch.green", "ppo_512x3"),
+      yellow: stored("watch.yellow", stored("yellow", "td_search")),
+      blue: stored("watch.blue", "heuristic"),
+    },
+  };
   const save = (k) => localStorage.setItem(`ludo.${k}`, settings[k]);
   const zero = () => [0, 0, 0, 0, 0, 0];
-  const session = {
-    play: { wins: [0, 0], dice: [zero(), zero()] },
-    watch: { wins: [0, 0], dice: [zero(), zero()] },
+  // wins per colour for the session, dice per colour for the current game; one record per mode and player count
+  const sessions = {};
+  const sessionFor = () => {
+    const k = `${settings.mode}:${settings.players}`;
+    if (!sessions[k]) sessions[k] = { wins: {}, dice: {} };
+    return sessions[k];
   };
   const agents = new Map();                 // model id -> loaded agent
-  let seats = [null, null];                 // { human: true } or { human: false, model, agent }
+  let seats = [];                           // { human: true } or { human: false, model, agent }
   let game = null;
   let phase = "idle";                       // human-roll | human-move | agent | over | busy
   let revealed = false;
@@ -48,28 +69,61 @@
     while (paused && settings.mode === "watch") await sleep(100);
   }
   const watching = () => settings.mode === "watch";
+  const nPlayers = () => (game ? game.players : Number(settings.players));
+  const setupColors = () => SEAT_COLORS[Number(settings.players)];
+  const colorOf = (seat) => SEAT_COLORS[nPlayers()][seat];
+  const seatList = () => SEAT_COLORS[nPlayers()].map((_, s) => s);
+  const isHuman = (seat) => !watching() && seat === RED;
+  const duel = () => nPlayers() === 2 && !watching();   // you against one agent: "You" and "Agent"
 
   // ------------------------------------------------------------- naming
   const modelById = (id) => DATA.models.find((m) => m.id === id) || DATA.models[0];
+  /** colours whose model the person chooses: every agent colour of the current setup */
+  const agentColors = () => setupColors().filter((c) => watching() || c !== "red");
   function modelIdFor(seat) {
-    if (watching()) return seat === RED ? settings.red : settings.yellow;
-    return seat === YELLOW ? settings.opponent : null;
+    return isHuman(seat) ? null : picks[settings.mode][colorOf(seat)];
   }
   function nameOf(seat) {
-    if (!watching()) return seat === RED ? "You" : modelById(settings.opponent).name;
-    return modelById(modelIdFor(seat)).name;
+    return isHuman(seat) ? "You" : modelById(modelIdFor(seat)).name;
   }
+  /** "You" and "Agent" in a 2-player game against an agent, otherwise the colour. */
   function shortName(seat) {
-    if (!watching()) return seat === RED ? "You" : "Agent";
-    return COLOR_NAME[seat];
+    if (isHuman(seat)) return "You";
+    return duel() ? "Agent" : NAME[colorOf(seat)];
   }
-  /** "PPO final" in play mode, "Red · PPO final" when watching. */
+  /** "PPO final" against a single agent, "Green · PPO final" otherwise. */
   function longName(seat) {
-    return watching() ? `${COLOR_NAME[seat]} · ${nameOf(seat)}` : nameOf(seat);
+    if (isHuman(seat)) return "You";
+    return duel() ? nameOf(seat) : `${NAME[colorOf(seat)]} · ${nameOf(seat)}`;
   }
 
   // ------------------------------------------------------------------ board
   const board = DATA.board;
+  // The 52-cell loop counted from red's start: red's track, then the one cell red skips (yellow's 25).
+  const LOOP = board.paths[0].slice(0, 51).concat([board.paths[1][25]]);
+  const START = { red: 0, green: 13, yellow: 26, blue: 39 };
+  const HOME = {                                       // home column (51-55) and finish (56)
+    red: board.paths[0].slice(51), yellow: board.paths[1].slice(51),
+    green: [[2, 8], [3, 8], [4, 8], [5, 8], [6, 8], [7, 8]],
+    blue: [[14, 8], [13, 8], [12, 8], [11, 8], [10, 8], [9, 8]],
+  };
+  const PATHS = {};
+  for (const c of COLORS) PATHS[c] = [...Array(51).keys()].map((p) => LOOP[(p + START[c]) % 52]).concat(HOME[c]);
+  const YARDS = {
+    red: board.yards[0], yellow: board.yards[1],
+    green: [[3, 3], [4, 3], [3, 4], [4, 4]], blue: [[12, 12], [13, 12], [12, 13], [13, 13]],
+  };
+  const YARD_ORIGIN = { red: [0, 9], green: [0, 0], yellow: [9, 0], blue: [9, 9] };
+  const LACQUER = {                                    // light, base, dark, rim, number
+    red: ["#ef7b66", "#c4412f", "#7f2418", "#7f2418", "#fff7ef"],
+    yellow: ["#f8d98b", "#e0a83a", "#9c6a12", "#946311", "#4a3208"],
+    green: ["#6fd1b4", "#1f9a7c", "#0d5a48", "#0d5a48", "#f1fffa"],
+    blue: ["#aebcf6", "#5470cc", "#2a3b86", "#2a3b86", "#f5f7ff"],
+  };
+  const GHOST = {                                      // fill, stroke
+    red: ["rgba(196,65,47,0.14)", "#a8331f"], yellow: ["rgba(224,168,58,0.16)", "#b27a14"],
+    green: ["rgba(31,154,124,0.15)", "#13755e"], blue: ["rgba(84,112,204,0.15)", "#3d55a8"],
+  };
   const cell = (c) => [c[0] - 1, c[1] - 1];
   const centerOf = (c) => { const [x, y] = cell(c); return [x + 0.5, y + 0.5]; };
 
@@ -90,8 +144,7 @@
       el("stop", { offset: "55%", "stop-color": base }, g);
       el("stop", { offset: "100%", "stop-color": dark }, g);
     };
-    mkGrad("lacquer-red", "#ef7b66", "#c4412f", "#7f2418");
-    mkGrad("lacquer-yellow", "#f8d98b", "#e0a83a", "#9c6a12");
+    for (const c of COLORS) mkGrad(`lacquer-${c}`, ...LACQUER[c].slice(0, 3));
     const sh = el("filter", { id: "piece-shadow", x: "-50%", y: "-50%", width: "200%", height: "200%" }, defs);
     el("feDropShadow", { dx: "0", dy: "0.07", stdDeviation: "0.06", "flood-color": "#2a1d10", "flood-opacity": "0.55" }, sh);
 
@@ -106,18 +159,19 @@
         el("circle", { cx: x + dx, cy: y + dy, r: 0.4, fill: "none", stroke: soft, "stroke-width": 0.06 }, svg);
       }
     };
-    yard(0, 9, "var(--red-zone)", "var(--red-soft)", true);
-    yard(9, 0, "var(--yellow-zone)", "var(--yellow-soft)", true);
-    yard(0, 0, "var(--idle)", null, false);
-    yard(9, 9, "var(--idle)", null, false);
+    const active = new Set(SEAT_COLORS[nPlayers()]);
+    for (const c of COLORS) {
+      const [x, y] = YARD_ORIGIN[c];
+      if (active.has(c)) yard(x, y, `var(--${c}-zone)`, `var(--${c}-soft)`, true);
+      else yard(x, y, "var(--idle)", null, false);
+    }
 
     const special = new Map();
-    for (let r = 10; r <= 14; r++) special.set(`8,${r}`, "var(--red-zone)");
-    for (let r = 2; r <= 6; r++) special.set(`8,${r}`, "var(--yellow-zone)");
-    special.set("7,14", "var(--red-zone)");
-    special.set("9,2", "var(--yellow-zone)");
-    for (let c = 2; c <= 6; c++) special.set(`${c},8`, "var(--idle)");
-    for (let c = 10; c <= 14; c++) special.set(`${c},8`, "var(--idle)");
+    for (const c of COLORS) {
+      const zone = active.has(c) ? `var(--${c}-zone)` : "var(--idle)";
+      for (const h of HOME[c].slice(0, 5)) special.set(`${h[0]},${h[1]}`, zone);
+      if (active.has(c)) special.set(PATHS[c][0].join(","), zone);
+    }
     const arm = [];
     for (let c = 7; c <= 9; c++) for (let r = 1; r <= 6; r++) arm.push([c, r]);
     for (let c = 7; c <= 9; c++) for (let r = 10; r <= 15; r++) arm.push([c, r]);
@@ -139,32 +193,34 @@
       }
       el("polygon", { points: pts.join(" "), fill: light ? "rgba(255,255,255,0.85)" : "var(--ink-strong)" }, svg);
     };
-    for (const c of board.safe) {
+    // two players keep the original safe squares; with more, the four starts and four stars
+    const safe = nPlayers() === 2 ? board.safe : [...L.SAFE_CELLS].map((i) => LOOP[i]);
+    for (const c of safe) {
       const [cx, cy] = centerOf(c);
       const key = `${c[0]},${c[1]}`;
       star(cx, cy, special.has(key) && !special.get(key).includes("idle"));
     }
 
-    el("polygon", { points: "6,9 9,9 7.5,7.5", fill: "var(--red-zone)" }, svg);
-    el("polygon", { points: "6,6 9,6 7.5,7.5", fill: "var(--yellow-zone)" }, svg);
-    el("polygon", { points: "6,6 6,9 7.5,7.5", fill: "var(--idle)" }, svg);
-    el("polygon", { points: "9,6 9,9 7.5,7.5", fill: "var(--idle)" }, svg);
+    const tri = { red: "6,9 9,9 7.5,7.5", yellow: "6,6 9,6 7.5,7.5", green: "6,6 6,9 7.5,7.5", blue: "9,6 9,9 7.5,7.5" };
+    for (const c of COLORS) el("polygon", { points: tri[c], fill: active.has(c) ? `var(--${c}-zone)` : "var(--idle)" }, svg);
     el("rect", { x: 6, y: 6, width: 3, height: 3, fill: "none", stroke: "var(--ink)", "stroke-width": 0.03 }, svg);
 
     els.ghosts = el("g", {}, svg);
     els.pieces = el("g", {}, svg);
-    els.pieceNodes = [[], []];
-    for (const seat of [RED, YELLOW]) {
+    els.pieceNodes = [];
+    for (const seat of seatList()) {
+      const color = colorOf(seat);
+      els.pieceNodes.push([]);
       for (let i = 0; i < 4; i++) {
         const g = el("g", { class: "piece", "data-player": seat, "data-piece": i }, els.pieces);
         const body = el("g", { filter: "url(#piece-shadow)" }, g);
-        el("circle", { r: 0.34, fill: `url(#lacquer-${seat === RED ? "red" : "yellow"})` }, body);
-        el("circle", { r: 0.34, fill: "none", stroke: seat === RED ? "#7f2418" : "#946311", "stroke-width": 0.03, "stroke-opacity": 0.6 }, body);
+        el("circle", { r: 0.34, fill: `url(#lacquer-${color})` }, body);
+        el("circle", { r: 0.34, fill: "none", stroke: LACQUER[color][3], "stroke-width": 0.03, "stroke-opacity": 0.6 }, body);
         el("circle", { r: 0.17, fill: "none", stroke: "rgba(255,255,255,0.35)", "stroke-width": 0.035 }, body);
         el("ellipse", { cx: -0.1, cy: -0.13, rx: 0.12, ry: 0.07, fill: "rgba(255,255,255,0.45)" }, body);
         const num = el("text", {
           class: "piece-num", x: 0, y: 0.002, "text-anchor": "middle", "dominant-baseline": "central",
-          fill: seat === RED ? "#fff7ef" : "#4a3208",
+          fill: LACQUER[color][4],
         }, g);
         num.textContent = String(i + 1);
         el("circle", { class: "halo", r: 0.44 }, g);
@@ -180,13 +236,13 @@
   }
 
   function pointFor(seat, piece, pos) {
-    if (pos === -1) return centerOf(board.yards[seat][piece]);
-    return centerOf(board.paths[seat][pos]);
+    const c = colorOf(seat);
+    return centerOf(pos === -1 ? YARDS[c][piece] : PATHS[c][pos]);
   }
 
   function layoutPieces(overrides = {}) {
     const groups = new Map();
-    for (const seat of [RED, YELLOW]) {
+    for (const seat of seatList()) {
       for (let i = 0; i < 4; i++) {
         const key = `${seat}:${i}`;
         const pos = key in overrides ? overrides[key] : game.pos[seat][i];
@@ -198,9 +254,10 @@
     }
     for (const list of groups.values()) {
       const n = list.length;
-      const offs = n === 1 ? [[0, 0]] : n === 2 ? [[-0.17, 0], [0.17, 0]]
-        : [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17], [0, 0], [0, 0], [0, 0], [0, 0]];
-      const s = n === 1 ? 1 : 0.68;
+      // up to 4 share a square in a 2x2; more (several colours on the finish) in a 3x3
+      const grid = (k, d) => [...Array(k * k).keys()].map((j) => [((j % k) - (k - 1) / 2) * d, (Math.floor(j / k) - (k - 1) / 2) * d]);
+      const offs = n === 1 ? [[0, 0]] : n === 2 ? [[-0.17, 0], [0.17, 0]] : n <= 4 ? grid(2, 0.34) : grid(Math.ceil(Math.sqrt(n)), 0.28);
+      const s = n === 1 ? 1 : n <= 4 ? 0.68 : 0.5;
       list.forEach((p, j) => {
         els.pieceNodes[p.seat][p.i].style.transform = `translate(${p.x + offs[j][0]}px, ${p.y + offs[j][1]}px) scale(${s})`;
       });
@@ -215,8 +272,8 @@
       const w = Math.max(0.12, Math.min(1, it.weight));
       el("circle", {
         class: "ghost", cx: x, cy: y, r: 0.2 + 0.22 * w,
-        fill: it.seat === RED ? "rgba(196,65,47,0.14)" : "rgba(224,168,58,0.16)",
-        stroke: it.seat === RED ? "#a8331f" : "#b27a14",
+        fill: GHOST[colorOf(it.seat)][0],
+        stroke: GHOST[colorOf(it.seat)][1],
         "stroke-width": 0.03 + 0.05 * w, opacity: 0.35 + 0.65 * w,
       }, els.ghosts);
     }
@@ -227,7 +284,7 @@
     const steps = [];
     if (ev.from === -1) steps.push(0);
     else for (let p = ev.from + 1; p <= ev.to; p++) steps.push(p);
-    const capturedKey = ev.captured ? `${1 - ev.player}:${ev.captured.piece}` : null;
+    const capturedKey = ev.captured ? `${ev.captured.player}:${ev.captured.piece}` : null;
     const over = {};
     if (capturedKey) over[capturedKey] = ev.captured.from;
     for (const p of steps) {
@@ -248,7 +305,8 @@
 
   function dieNode(value, seat) {
     const d = document.createElement("button");
-    d.className = "die" + (seat === YELLOW ? " yellow" : "");
+    d.className = "die";
+    d.style.setProperty("--seat", LINE[colorOf(seat)]);
     d.type = "button";
     for (let i = 0; i < 9; i++) d.appendChild(document.createElement("i"));
     setFace(d, value);
@@ -305,7 +363,8 @@
 
   /** Every die the engine draws is counted here, for both sides, from the same generator. */
   function countDice(seat, values) {
-    const counts = session[settings.mode].dice[seat];
+    const s = sessionFor(), c = colorOf(seat);
+    const counts = s.dice[c] || (s.dice[c] = zero());
     for (const v of values) counts[v - 1] += 1;
     renderSession();
   }
@@ -314,7 +373,7 @@
   function setStatus(title, sub = "") {
     $("status-title").textContent = title;
     $("status-sub").textContent = sub;
-    for (const seat of [RED, YELLOW]) $(`player-${seat}`).classList.toggle("active", !!game && !game.done && game.turn === seat);
+    $("players").querySelectorAll(".player").forEach((n, seat) => n.classList.toggle("active", !!game && !game.done && game.turn === seat));
   }
 
   function setPrimary(enabled, label) {
@@ -326,14 +385,14 @@
 
   function describe(ev) {
     let s = ev.from === -1 ? `piece ${ev.piece + 1} enters` : `piece ${ev.piece + 1} to ${POS_NAME(ev.to)}`;
-    if (ev.captured) s += ", captures";
+    if (ev.captured) s += nPlayers() > 2 ? `, captures ${colorOf(ev.captured.player)}` : ", captures";
     if (ev.win) s += ", wins";
     return s;
   }
 
   function log(seat, die, text, decisionIndex = null) {
     const li = document.createElement("li");
-    li.className = seat === RED ? "red" : "yellow";
+    li.style.setProperty("--seat", LINE[colorOf(seat)]);
     li.innerHTML = `<span class="who"></span><span></span>`;
     li.firstChild.textContent = shortName(seat);
     const label = die ? `${die} · ${text}` : text;
@@ -349,21 +408,31 @@
   }
 
   function renderSession() {
-    const s = session[settings.mode];
-    for (const seat of [RED, YELLOW]) {
-      $(`name-${seat}`).textContent = watching() ? COLOR_NAME[seat] : seat === RED ? "You" : "Agent";
-      $(`wins-${seat}`).textContent = s.wins[seat];
-      const c = s.dice[seat];
+    const s = sessionFor();
+    const body = $("session-body");
+    body.innerHTML = "";
+    const rolled = [];
+    for (const seat of seatList()) {
+      const color = colorOf(seat);
+      const c = s.dice[color] || zero();
       const n = c.reduce((a, b) => a + b, 0);
-      $(`avg-${seat}`).textContent = n ? (c.reduce((t, x, i) => t + x * (i + 1), 0) / n).toFixed(2) : "–";
-      $(`six-${seat}`).textContent = n ? `${((100 * c[5]) / n).toFixed(1)}%` : "–";
-      $(`avg-${seat}`).title = n ? `${n} dice rolled` : "";
+      rolled.push(n);
+      const tr = document.createElement("tr");
+      tr.innerHTML = `<td><span class="dot" style="background:${LINE[color]}"></span><span></span></td>` +
+        `<td class="num">${s.wins[color] || 0}</td>` +
+        `<td class="num"${n ? ` title="${n} dice rolled"` : ""}>${n ? (c.reduce((t, x, i) => t + x * (i + 1), 0) / n).toFixed(2) : "–"}</td>` +
+        `<td class="num">${n ? `${((100 * c[5]) / n).toFixed(1)}%` : "–"}</td>`;
+      tr.firstChild.lastChild.textContent = shortName(seat);
+      body.appendChild(tr);
     }
-    const n0 = s.dice[RED].reduce((a, b) => a + b, 0), n1 = s.dice[YELLOW].reduce((a, b) => a + b, 0);
-    const who = (seat) => (watching() ? COLOR_NAME[seat] : seat === RED ? "You" : "The agent");
-    $("dice-note").textContent = (n0 + n1
-      ? `This game: ${who(RED).toLowerCase()} ${watching() || who(RED) !== "You" ? "has" : "have"} rolled ${n0} ${n0 === 1 ? "die" : "dice"}, ${who(YELLOW).toLowerCase()} ${n1}. Small samples swing a lot. `
-      : "") + "Both sides roll the same fair die, from the browser's cryptographic generator. A fair die averages 3.5 with 16.7% sixes";
+    const total = rolled.reduce((a, b) => a + b, 0);
+    const dice = (n) => `${n} ${n === 1 ? "die" : "dice"}`;
+    const parts = seatList().map((seat, i) => {
+      const who = isHuman(seat) ? "you" : duel() ? "the agent" : NAME[colorOf(seat)].toLowerCase();
+      return i === 0 ? `${who} ${isHuman(seat) ? "have" : "has"} rolled ${dice(rolled[i])}` : `${who} ${rolled[i]}`;
+    });
+    $("dice-note").textContent = (total ? `This game: ${parts.join(", ")}. Small samples swing a lot. ` : "") +
+      "Every side rolls the same fair die, from the browser's cryptographic generator. A fair die averages 3.5 with 16.7% sixes";
   }
 
   // ---------------------------------------------------------- agent panel
@@ -372,9 +441,8 @@
 
   function estimateOf(thought) {
     if (thought.kind === "policy") {
-      const view = L.viewOf(game);
-      const lead = (view.me.reduce((s, p) => s + p + 1, 0) - view.opp.reduce((s, p) => s + p + 1, 0)) / 228;
       // the critic was trained with 0.5 x race-lead shaping, so its outcome estimate is V + 0.5 * lead
+      const lead = L.raceLead(L.viewOf(game));
       return (Math.min(1, Math.max(-1, thought.value + 0.5 * lead)) + 1) / 2;
     }
     return thought.chosen.winChance;
@@ -411,7 +479,7 @@
       if (c.a === d.chosen) g.chosen = true;
     }
     const total = decisions.filter((x) => x.seat === d.seat).length;
-    const who = watching() ? `${COLOR_NAME[d.seat]} · ` : "";
+    const who = duel() ? "" : `${NAME[colorOf(d.seat)]} · `;
     $("decision-label").textContent = `${who}${past ? `move ${d.n} of ${total}` : `latest, move ${d.n}`} · ${groups.size} option${groups.size > 1 ? "s" : ""}`;
     $("decision-latest").hidden = !past;
     const cands = [...groups.values()].sort((a, b) => b.score - a.score);
@@ -419,7 +487,8 @@
     const names = (ps) => (ps.length === 1 ? `Piece ${ps[0]}` : `Piece ${ps.slice(0, -1).join(", ")} or ${ps[ps.length - 1]}`);
     for (const c of shown) {
       const li = document.createElement("li");
-      li.className = "cand" + (c.chosen ? " chosen" : "") + (d.seat === RED ? " red" : "");
+      li.className = "cand" + (c.chosen ? " chosen" : "");
+      li.style.setProperty("--seat", LINE[colorOf(d.seat)]);
       const val = policy ? c.prob : c.winChance;
       const where = c.from === -1 ? "enters" : c.to === 56 ? "reaches home" : `to ${c.to >= 51 ? "home column " + (c.to - 50) : "square " + c.to}`;
       li.innerHTML = `<div class="cand-move"><span class="die-chip">${c.die}</span>${names(c.pieces)} ${where}` +
@@ -437,8 +506,11 @@
         : `${rest.length} more with lower estimates`;
       list.appendChild(more);
     }
-    $("estimate-label").textContent = `${watching() ? COLOR_NAME[d.seat] + "'s" : "Its"} winning chance, by its own estimate`;
-    $("estimate-bar").style.background = LINE[d.seat];
+    const whose = duel() ? "Its" : `${NAME[colorOf(d.seat)]}'s`;
+    $("estimate-label").textContent = nPlayers() === 2
+      ? `${whose} winning chance, by its own estimate`
+      : `${whose} 2-player estimate, averaged over rivals`;
+    $("estimate-bar").style.background = LINE[colorOf(d.seat)];
     showEstimate(d.estimate);
   }
 
@@ -448,7 +520,7 @@
     $("estimate-bar").style.width = `${(p * 100).toFixed(1)}%`;
   }
 
-  function agentSeats() { return [RED, YELLOW].filter((s) => seats[s] && !seats[s].human && seats[s].model.kind !== "heuristic" && seats[s].model.kind !== "random"); }
+  function agentSeats() { return seatList().filter((s) => seats[s] && !seats[s].human && seats[s].model.kind !== "heuristic" && seats[s].model.kind !== "random"); }
 
   function renderLegend() {
     const box = $("chart-legend");
@@ -457,8 +529,8 @@
     if (list.length < 2) return;                     // a single series is named by the title
     for (const s of list) {
       const span = document.createElement("span");
-      span.innerHTML = `<span class="dot" style="background:${LINE[s]}"></span>`;
-      span.append(COLOR_NAME[s]);
+      span.innerHTML = `<span class="dot" style="background:${LINE[colorOf(s)]}"></span>`;
+      span.append(NAME[colorOf(s)]);
       box.appendChild(span);
     }
   }
@@ -481,12 +553,12 @@
     tl.textContent = N ? `${N} decision${N === 1 ? "" : "s"}` : "";
     if (!N) return;
     const pts = decisions.map((d, i) => [x(i), y(d.estimate)]);
-    const series = [RED, YELLOW].map((s) => decisions.map((d, i) => (d.seat === s ? i : -1)).filter((i) => i >= 0));
+    const series = seatList().map((s) => decisions.map((d, i) => (d.seat === s ? i : -1)).filter((i) => i >= 0));
     const single = series.filter((s) => s.length).length === 1;
     series.forEach((idx, s) => {
       if (idx.length > 1) {
         if (single) el("path", { class: "area", d: `M${pts[idx[0]][0]},${y(0)} ` + idx.map((i) => `L${pts[i][0]},${pts[i][1]}`).join(" ") + ` L${pts[idx[idx.length - 1]][0]},${y(0)} Z` }, svg);
-        el("path", { class: "line", stroke: LINE[s], d: "M" + idx.map((i) => `${pts[i][0]},${pts[i][1]}`).join(" L") }, svg);
+        el("path", { class: "line", stroke: LINE[colorOf(s)], d: "M" + idx.map((i) => `${pts[i][0]},${pts[i][1]}`).join(" L") }, svg);
       }
     });
     const sel = viewing != null ? viewing : N - 1;
@@ -494,7 +566,7 @@
       if (d.captured || i === sel) {
         const capture = d.captured && i !== sel;
         el("circle", { class: "pt" + (capture ? " capture" : ""), cx: pts[i][0], cy: pts[i][1], r: i === sel ? 4.5 : 3.5,
-          fill: capture ? "var(--surface-1)" : LINE[d.seat], stroke: capture ? LINE[d.seat] : "var(--surface-1)" }, svg);
+          fill: capture ? "var(--surface-1)" : LINE[colorOf(d.seat)], stroke: capture ? LINE[colorOf(d.seat)] : "var(--surface-1)" }, svg);
       }
     });
     const tip = document.createElement("div");
@@ -506,7 +578,7 @@
       const r = el("rect", { class: "hit", x: pts[i][0] - colW / 2, y: 0, width: colW, height: H }, svg);
       r.addEventListener("mouseenter", () => {
         cursor.setAttribute("x1", pts[i][0]); cursor.setAttribute("x2", pts[i][0]); cursor.setAttribute("opacity", 1);
-        tip.textContent = `${watching() ? COLOR_NAME[d.seat] + " · " : ""}move ${d.n} · ${Math.round(d.estimate * 100)}%${d.captured ? " · capture" : ""}`;
+        tip.textContent = `${duel() ? "" : NAME[colorOf(d.seat)] + " · "}move ${d.n} · ${Math.round(d.estimate * 100)}%${d.captured ? " · capture" : ""}`;
         tip.style.left = `${pts[i][0]}px`; tip.style.top = `${pts[i][1]}px`;
         tip.classList.add("on");
       });
@@ -523,16 +595,17 @@
       const est = decisions.filter((d) => d.seat === s).map((d) => d.estimate);
       if (!est.length) continue;
       const hi = est.indexOf(Math.max(...est)), lo = est.indexOf(Math.min(...est));
-      parts.push(`${watching() ? COLOR_NAME[s] : "The agent"} ended at ${Math.round(est[est.length - 1] * 100)}%, ` +
+      parts.push(`${duel() ? "The agent" : NAME[colorOf(s)]} ended at ${Math.round(est[est.length - 1] * 100)}%, ` +
         `highest ${Math.round(est[hi] * 100)}% at move ${hi + 1}, lowest ${Math.round(est[lo] * 100)}% at move ${lo + 1}`);
     }
     const caps = decisions.filter((d) => d.captured).length;
-    $("chart-note").textContent = parts.join(". ") + (caps ? `. Hollow points are captures` : "");
+    $("chart-note").textContent = parts.join(". ") + (caps ? `. Hollow points are captures` : "") +
+      (nPlayers() > 2 ? ". With more than two players, read these as trends rather than probabilities" : "");
   }
 
   // ------------------------------------------------------- human turn flow
   function refreshHuman() {
-    const humanSeat = seats[RED] && seats[RED].human;
+    const humanSeat = !!(seats[RED] && seats[RED].human);
     const acts = humanSeat && phase === "human-move" ? game.actions() : [];
     els.pieceNodes[RED].forEach((n, i) => {
       const ok = acts.some((a) => a.piece === i);
@@ -705,11 +778,14 @@
     phase = "over";
     refreshHuman();
     drawGhosts([]);
-    const s = session[settings.mode];
-    s.wins[game.winner] += 1;
+    const s = sessionFor(), wc = colorOf(game.winner);
+    s.wins[wc] = (s.wins[wc] || 0) + 1;
     renderSession();
-    const title = !watching() && game.winner === RED ? "You won" : `${longName(game.winner)} won`;
-    setStatus(title, `${shortName(RED)} ${s.wins[RED]} – ${s.wins[YELLOW]} ${shortName(YELLOW)} this session`);
+    const title = isHuman(game.winner) ? "You won" : `${longName(game.winner)} won`;
+    const w = (seat) => s.wins[colorOf(seat)] || 0;
+    setStatus(title, nPlayers() === 2
+      ? `${shortName(0)} ${w(0)} – ${w(1)} ${shortName(1)} this session`
+      : `Wins this session: ${seatList().map((seat) => `${shortName(seat).toLowerCase()} ${w(seat)}`).join(", ")}`);
     chartSummary(true);
     paused = false;
     setPrimary(true, watching() ? "Watch again" : "Play again");
@@ -759,31 +835,82 @@
   function renderOpponents() {
     const box = $("opponents");
     box.innerHTML = "";
-    $("players-title").textContent = watching() ? "Agents" : "Opponent";
-    $("assign").hidden = !watching();
+    const colors = agentColors();
+    if (!colors.includes(settings.assign)) settings.assign = colors[colors.length > 1 && !watching() ? 1 : 0] || colors[0];
+    $("players-title").textContent = colors.length > 1 ? "Agents" : "Opponent";
+    renderAssign(colors);
     for (const m of DATA.models) {
       const b = document.createElement("button");
       b.className = "opponent";
       b.setAttribute("role", "radio");
-      const target = watching() ? settings[settings.assign] : settings.opponent;
-      b.setAttribute("aria-checked", String(m.id === target));
+      b.setAttribute("aria-checked", String(m.id === picks[settings.mode][settings.assign]));
       b.innerHTML = `<span class="opponent-name"><span class="opponent-marks"></span><span class="label"></span></span>` +
         `<span class="opponent-rate">${(m.vsMilestone2 * 100).toFixed(1)}%</span><span class="opponent-desc"></span>`;
       b.querySelector(".label").textContent = m.name;
       b.querySelector(".opponent-desc").textContent = m.description;
       const marks = b.querySelector(".opponent-marks");
-      const mark = (cls) => { const d = document.createElement("span"); d.className = `dot ${cls}`; marks.appendChild(d); };
-      if (watching()) {
-        if (m.id === settings.red) mark("dot-you");
-        if (m.id === settings.yellow) mark("dot-agent");
-      } else if (m.id === settings.opponent) mark("dot-agent");
+      for (const c of colors) {
+        if (picks[settings.mode][c] !== m.id) continue;
+        const d = document.createElement("span");
+        d.className = "dot";
+        d.style.background = LINE[c];
+        d.title = NAME[c];
+        marks.appendChild(d);
+      }
       if (!marks.children.length) marks.remove();
       b.addEventListener("click", () => {
-        const key = watching() ? settings.assign : "opponent";
-        if (settings[key] === m.id) return;
-        settings[key] = m.id;
-        save(key);
+        const c = settings.assign;
+        if (picks[settings.mode][c] === m.id) return;
+        picks[settings.mode][c] = m.id;
+        localStorage.setItem(`ludo.${settings.mode}.${c}`, m.id);
         renderOpponents();
+        newGame();
+      });
+      box.appendChild(b);
+    }
+  }
+
+  /** The colour the opponent list assigns a model to: one button per agent colour. */
+  function renderAssign(colors) {
+    const box = $("assign");
+    box.innerHTML = "";
+    box.hidden = colors.length < 2;
+    box.classList.toggle("tight", colors.length > 3);
+    for (const c of colors) {
+      const b = document.createElement("button");
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(c === settings.assign));
+      b.innerHTML = `<span class="dot" style="background:${LINE[c]}"></span>`;
+      b.append(NAME[c]);
+      b.addEventListener("click", () => {
+        if (settings.assign === c) return;
+        settings.assign = c;
+        save("assign");
+        renderOpponents();
+      });
+      box.appendChild(b);
+    }
+  }
+
+  /** Who starts: one button per colour ("You" for yours), and Random. */
+  function renderStarter() {
+    const box = $("starter");
+    box.innerHTML = "";
+    const colors = setupColors();
+    if (settings.starter !== "random" && !colors.includes(settings.starter)) settings.starter = "red";
+    const options = colors.map((c, seat) => [c, isHuman(seat) ? "You" : duel() ? "Agent" : NAME[c]]);
+    options.push(["random", "Random"]);
+    box.classList.toggle("tight", options.length > 3);
+    for (const [value, label] of options) {
+      const b = document.createElement("button");
+      b.setAttribute("role", "radio");
+      b.setAttribute("aria-checked", String(value === settings.starter));
+      b.textContent = label;
+      b.addEventListener("click", () => {
+        if (settings.starter === value) return;
+        settings.starter = value;
+        save("starter");
+        renderStarter();
         newGame();
       });
       box.appendChild(b);
@@ -805,20 +932,40 @@
   }
 
   function applyModeLabels() {
-    const starter = $("starter").querySelectorAll("button");
-    starter[0].textContent = watching() ? "Red" : "You";
-    starter[1].textContent = watching() ? "Yellow" : "Agent";
-    $("insight-title").textContent = watching() ? "What the agents see" : "What the agent sees";
-    $("chart-title").textContent = watching() ? "Estimates over the game" : "Its estimate over the game";
-    document.title = watching() ? "Ludo RL · agents playing each other" : "Ludo RL · play against a trained agent";
+    const many = watching() || nPlayers() > 2;
+    $("insight-title").textContent = many ? "What the agents see" : "What the agent sees";
+    $("chart-title").textContent = many ? "Estimates over the game" : "Its estimate over the game";
+    document.title = watching() ? "Ludo RL · agents playing each other" : "Ludo RL · play against trained agents";
+  }
+
+  function renderPlayers() {
+    const box = $("players");
+    box.innerHTML = "";
+    for (const seat of seatList()) {
+      const chip = document.createElement("span");
+      chip.className = "player";
+      chip.innerHTML = `<span class="dot" style="background:${LINE[colorOf(seat)]}"></span><span></span>`;
+      chip.lastChild.textContent = isHuman(seat) ? "You" : duel() ? nameOf(seat) : nPlayers() > 2 ? nameOf(seat) : longName(seat);
+      chip.title = longName(seat);
+      box.appendChild(chip);
+    }
+    box.classList.toggle("many", nPlayers() > 2);
   }
 
   async function newGame() {
     token++;
     const t = token;
     paused = false;
+    const n = Number(settings.players);
+    const colors = SEAT_COLORS[n];
+    const start = settings.starter === "random" ? Math.floor(Math.random() * n) : Math.max(0, colors.indexOf(settings.starter));
+    sessionFor().dice = {};                                   // dice statistics are per game; wins are per session
+    game = new L.Game({ players: n, startTurn: start, onRoll: countDice, piecesOut: Number(settings.start) });
+    drawBoard();
     applyModeLabels();
     renderOpponents();
+    renderStarter();
+    renderPlayers();
     setPrimary(false, watching() ? "Pause" : "Roll");
     $("log").innerHTML = "";
     decisions.length = 0;
@@ -826,13 +973,9 @@
     $("decision-label").textContent = "Latest decision";
     $("decision-latest").hidden = true;
     showEstimate(null);
-    for (const seat of [RED, YELLOW]) $(`chip-${seat}`).textContent = watching() ? `${COLOR_NAME[seat]} · ${nameOf(seat)}` : nameOf(seat);
-
-    const start = settings.starter === "random" ? (Math.random() < 0.5 ? RED : YELLOW) : settings.starter === "agent" ? YELLOW : RED;
-    session[settings.mode].dice = [zero(), zero()];          // dice statistics are per game; wins are per session
-    game = new L.Game({ startTurn: start, onRoll: countDice, piecesOut: Number(settings.start) });
     revealed = false;
     selectedDie = null;
+    seats = seatList().map((seat) => (isHuman(seat) ? { human: true } : null));
     layoutPieces();
     drawGhosts([]);
     renderDice();
@@ -840,7 +983,7 @@
 
     // controllers
     const next = [];
-    for (const seat of [RED, YELLOW]) {
+    for (const seat of seatList()) {
       const id = modelIdFor(seat);
       if (id == null) { next.push({ human: true }); continue; }
       const m = modelById(id);
@@ -857,8 +1000,11 @@
     $("style-group").style.display = seats.some((s) => !s.human && s.model.kind === "policy") ? "" : "none";
     renderLegend();
     const learned = agentSeats().length > 0;
-    $("candidates").innerHTML = `<li class="empty">${learned ? (watching() ? "Each agent's options appear here on its turn" : "The agent's options appear here on its turn") : "This opponent has no learned preferences to show"}</li>`;
-    $("chart-note").textContent = learned ? "Fills in as the agents play. Click a point to see that decision" : "This opponent does not estimate its chances";
+    const many = watching() || n > 2;
+    $("candidates").innerHTML = `<li class="empty">${learned ? (many ? "Each agent's options appear here on its turn" : "The agent's options appear here on its turn") : many ? "These agents have no learned preferences to show" : "This opponent has no learned preferences to show"}</li>`;
+    $("chart-note").textContent = learned
+      ? (n > 2 ? "Trained for two players: each agent sees all opponents as one. Click a point to see a decision" : "Fills in as the agents play. Click a point to see that decision")
+      : "This opponent does not estimate its chances";
     drawChart();
     if (watching()) setPrimary(true, "Pause");
     runTurn();
@@ -866,10 +1012,8 @@
 
   // ------------------------------------------------------------------- init
   function init() {
-    drawBoard();
     bindSegmented("mode", "mode", newGame);
-    bindSegmented("assign", "assign", renderOpponents);
-    bindSegmented("starter", "starter", newGame);
+    bindSegmented("player-count", "players", newGame);
     bindSegmented("start", "start", newGame);
     bindSegmented("style", "style");
     bindSegmented("pace", "pace");

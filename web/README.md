@@ -5,13 +5,13 @@ colorTo: yellow
 sdk: static
 app_file: index.html
 pinned: false
-short_description: Play Ludo against reinforcement-learning agents
+short_description: Play Ludo against reinforcement-learning agents (2-4 players)
 ---
 
 # Ludo RL in the browser
 
-Play two-player Ludo against the agents trained in this repository, or watch two
-of them play each other, and see how each one weighs its moves. Everything runs in the browser: the rules and the
+Play Ludo with 2, 3 or 4 players against the agents trained in this repository,
+or watch them play each other, and see how each one weighs its moves. Everything runs in the browser: the rules and the
 neural networks are ported to JavaScript, and no server is needed.
 
 ## Play
@@ -24,10 +24,12 @@ Open `index.html` by double-clicking it. It works offline.
   rules require.
 - Choose the opponent on the left. The percentage is its win rate against
   Milestone 2, the course's reference bot, over 2,000 games.
-- **Agent vs agent**: switch the mode to watch two agents play each other. Pick
-  Red or Yellow above the list, then click the model for that colour. Pause and
-  resume with the main button or Space; Fastest pace finishes a game in about a
-  minute.
+- **Players**: 2 (red and yellow), 3 (red, green, yellow) or 4. You are always
+  red. With more than one agent, pick a colour above the list, then click the
+  model for it; the dots next to each model show which colours it plays.
+- **Agent vs agent**: switch the mode to watch the agents play each other.
+  Pause and resume with the main button or Space; Fastest pace finishes a game
+  in about a minute.
 
 - **Pieces out at start**: begin with no pieces out (the standard game), one
   piece each on its start square, or all four, to skip the opening.
@@ -40,7 +42,7 @@ Yes. Every die, yours and the agent's, comes from one function (`fairDie` in
 `js/ludo.js`): the browser's cryptographic generator with rejection sampling, so
 each face is exactly 1/6. The agents only receive the board and the dice already
 rolled; their only output is which move to make. The page counts every die each
-side rolls under "This session".
+side rolls in "Score and dice".
 
 Measured by `tests/dice.test.js`:
 
@@ -65,6 +67,24 @@ against 15.9%): whoever wins tends to look lucky, and the agent wins most games.
 | PPO pilot | 36 minutes of training | 76.8% |
 | Heuristic bot | Hand-written rules | 51.1% |
 | Random | Any legal move | 14.9% |
+
+## 3 and 4 players
+
+The agents were trained on two-player games and are used unchanged. Each move is
+scored against every opponent separately, as a two-player position, and the
+scores are combined: summed for the PPO policies, averaged for the TD value. On
+the GPU, over 32,768 games per setting against heuristic bots:
+
+| | 3 players | 4 players |
+|---|---|---|
+| PPO final | 47.9% | 33.4% |
+| TD value (without lookahead) | 45.9% | 32.9% |
+| Fair share | 33% | 25% |
+
+Their winning-chance estimates stay on the two-player scale (the panel shows the
+average over rivals): read them as trends. With more players the safe squares
+are the four starts and four stars. Details in
+[docs/multiplayer.md](../docs/multiplayer.md).
 
 ## What the agent panel shows
 
@@ -100,9 +120,10 @@ python scripts/export_web.py
 
 ```bash
 node web/tests/parity.test.js   # JS engine and networks match the Python code
-node web/tests/games.test.js    # full games for every opponent: legal moves, timing
+node web/tests/games.test.js    # full games for every opponent, 2-4 players: legal moves, timing
 node web/tests/dice.test.js     # the die is uniform and both sides get the same dice
 node web/tests/board.test.js    # drawing paths trace the board: no jumps, home lanes clean
+node web/tests/multi.test.js    # 3 and 4 players: engine and move scores match ludo_rl/multi.py
 ```
 
 The parity test replays 40 recorded games move by move with the same dice, and

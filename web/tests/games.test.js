@@ -65,5 +65,43 @@ for (const model of globalThis.LUDO_DATA.models) {
   console.log(`${model.name.padEnd(20)} ${games} games vs heuristic: won ${wins} | ` +
     `${decisions} decisions, ${(thinkMs / Math.max(decisions, 1)).toFixed(2)} ms average, ${maxMs.toFixed(1)} ms slowest`);
 }
+
+// 3 and 4 players: every opponent, all four pieces each, captures across colours
+for (const players of [3, 4]) {
+  for (const model of globalThis.LUDO_DATA.models) {
+    const me = chooser(model);
+    const games = model.kind === "value" ? 4 : 12;
+    let wins = 0, caps = 0, thinkMs = 0, decisions = 0;
+    for (let k = 0; k < games; k++) {
+      const rng = seeded(5000 + 97 * players + k);
+      const g = new L.Game({ players, rng, startTurn: k % players, piecesOut: k % 3 === 2 ? 1 : 0 });
+      for (let s = 0; !g.done; s++) {
+        if (s > 20000) throw new Error("game did not end");
+        const acts = g.actions();
+        if (!acts.length) { g.step(null); continue; }
+        let r;
+        if (g.turn === 0) {
+          const t0 = process.hrtime.bigint();
+          r = me(g, rng);
+          thinkMs += Number(process.hrtime.bigint() - t0) / 1e6; decisions++;
+        } else r = heur(g, rng);
+        if (!acts.some((a) => a.di === r.act.di && a.piece === r.act.piece)) {
+          failed = true;
+          console.error(`FAIL ${players}p ${model.id}: illegal move`, r.act);
+          break;
+        }
+        const ev = g.step(r.act);
+        if (ev.captured) {
+          caps++;
+          if (ev.captured.player === ev.player || g.pos[ev.captured.player][ev.captured.piece] !== -1) { failed = true; console.error("bad capture", ev); }
+        }
+      }
+      if (g.winner === 0) wins++;
+      if (!g.pos[g.winner].every((p) => p === 56)) { failed = true; console.error("winner not home"); }
+    }
+    console.log(`${players} players  ${model.name.padEnd(20)} ${games} games vs heuristics: won ${wins}, ` +
+      `${(caps / games).toFixed(1)} captures/game, ${(thinkMs / Math.max(decisions, 1)).toFixed(2)} ms per decision`);
+  }
+}
 if (failed) process.exit(1);
 console.log("all games finished with legal moves only");

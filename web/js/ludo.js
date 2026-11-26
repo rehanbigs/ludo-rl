@@ -7,6 +7,14 @@
 
   const DESTINATION = 56;
   const SAFE = new Set([0, 8, 13, 21, 25, 26, 34, 39, 47, 51, 52, 53, 54, 55, 56]);
+  // Safe track cells counted on the 52-cell loop from red's start: the four start squares and
+  // the four stars. The set is the same seen from every start, so it serves 2, 3 and 4 players.
+  const SAFE_CELLS = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
+  // Where each colour starts on the loop, in turn order. Two players: red and yellow (opposite).
+  const SEATINGS = { 2: [0, 26], 3: [0, 13, 26], 4: [0, 13, 26, 39] };
+  // An opponent on the one loop cell a 2-player opponent can never reach (cell 25 from the
+  // mover's start). Only seen with 3 or 4 players; encode() and applyMove() treat it exactly.
+  const OPP_CELL25 = 100;
 
   // ------------------------------------------------------------------ dice
   /** A fair die from the platform's cryptographic generator. Rejection sampling keeps every
@@ -23,13 +31,9 @@
   }
 
   // ------------------------------------------------------------------ rules
-  function convertToOpponent(pos) {
-    if (pos <= -1 || pos > 50 || pos === 25) return -2;
-    return pos <= 24 ? pos + 26 : pos - 26;
-  }
-
   class Game {
-    /** @param {object} opts { rng, startTurn, rollProvider, onRoll, piecesOut }
+    /** @param {object} opts { players, rng, startTurn, rollProvider, onRoll, piecesOut }
+     *  players: 2 (red, yellow), 3 (red, green, yellow) or 4 (red, green, yellow, blue).
      *  rng: optional seeded generator for tests; by default dice come from fairDie().
      *  onRoll(player, dice, forfeited): called for every roll, for dice statistics. */
     constructor(opts = {}) {
@@ -38,7 +42,10 @@
       this.onRoll = opts.onRoll || null;
       // piecesOut: how many pieces each player starts with on its start square (0 = standard game)
       const out = Math.max(0, Math.min(4, opts.piecesOut || 0));
-      this.pos = [0, 1].map(() => [0, 1, 2, 3].map((i) => (i < out ? 0 : -1)));
+      this.players = opts.players || 2;
+      if (!SEATINGS[this.players]) throw new Error("players must be 2, 3 or 4");
+      this.starts = SEATINGS[this.players];
+      this.pos = this.starts.map(() => [0, 1, 2, 3].map((i) => (i < out ? 0 : -1)));
       this.turn = opts.startTurn || 0;
       this.done = false;
       this.winner = -1;
@@ -98,13 +105,21 @@
       this.pos[me][action.piece] = to;
       const ev = { type: "move", player: me, piece: action.piece, die, from, to, captured: null, bonus: false, win: false };
 
-      const q = convertToOpponent(to);
-      const opp = this.pos[1 - me];
-      for (let i = 0; i < 4; i++) {
-        if (opp[i] === q && !SAFE.has(opp[i])) {
-          ev.captured = { piece: i, from: opp[i] };
-          opp[i] = -1;
-          break;
+      // A capture sends one opponent piece on the landing cell home (the first in turn order).
+      // With two players this is exactly the rule of ludo_rl/game.py.
+      if (to >= 0 && to <= 50) {
+        const cell = (to + this.starts[me]) % 52;
+        if (!SAFE_CELLS.has(cell)) {
+          for (let k = 1; k < this.players && !ev.captured; k++) {
+            const o = (me + k) % this.players, opp = this.pos[o];
+            for (let i = 0; i < 4; i++) {
+              if (opp[i] >= 0 && opp[i] <= 50 && (opp[i] + this.starts[o]) % 52 === cell) {
+                ev.captured = { player: o, piece: i, from: opp[i] };
+                opp[i] = -1;
+                break;
+              }
+            }
+          }
         }
       }
       if (ev.captured) {
@@ -128,7 +143,7 @@
     }
 
     changeTurn() {
-      this.turn = 1 - this.turn;
+      this.turn = (this.turn + 1) % this.players;
       this.roll = this.rollDice();
     }
 
@@ -140,7 +155,7 @@
 
     clone() {
       const g = Object.create(Game.prototype);
-      Object.assign(g, this, { pos: [this.pos[0].slice(), this.pos[1].slice()], roll: this.roll.slice() });
+      Object.assign(g, this, { pos: this.pos.map((p) => p.slice()), roll: this.roll.slice() });
       return g;
     }
   }
@@ -154,6 +169,11 @@
     for (const p of me) out[off + Math.min(Math.max(p + 1, 0), 57)] += 0.5;
     for (const p of opp) {
       let b;
+      if (p === OPP_CELL25) {            // between the two cells the networks have seen
+        out[off + 58 + 25] += 0.25;
+        out[off + 58 + 27] += 0.25;
+        continue;
+      }
       if (p < 0) b = 0;
       else if (p <= 50) b = 1 + ((p + 26) % 52);
       else if (p <= 55) b = 53 + (p - 51);
@@ -162,12 +182,25 @@
     }
     for (let v = 0; v < 6; v++) out[off + 117 + v] = dice[v] * 0.5;
     out[off + 123] = bonus ? 1 : 0;
-    let sm = 0, so = 0;
-    for (let i = 0; i < 4; i++) { sm += me[i] + 1; so += opp[i] + 1; }
-    out[off + 124] = sm / 228;
-    out[off + 125] = so / 228;
+    out[off + 124] = progress(me);
+    out[off + 125] = oppProgress(opp);
     return out;
   }
+
+  /** Share of the race covered by 4 pieces (0 in the yard, 1 all home). */
+  function progress(pieces, from = 0) {
+    let s = 0;
+    for (let i = from; i < from + 4; i++) s += (pieces[i] === OPP_CELL25 ? 51 : pieces[i]) + 1;
+    return s / 228;
+  }
+  /** With several opponents merged into opp (4 entries each), the leader's progress. */
+  function oppProgress(opp) {
+    let so = 0;
+    for (let k = 0; k < opp.length; k += 4) so = Math.max(so, progress(opp, k));
+    return so;
+  }
+  /** The race lead the networks see: own progress minus the (leading) opponent's. */
+  const raceLead = (view) => progress(view.me) - oppProgress(view.opp);
 
   /** Exact result of move index a = (die - 1) * 4 + piece. */
   function applyMove(me, opp, dice, a) {
@@ -181,9 +214,12 @@
     const opp2 = opp.slice();
     let captured = false;
     if (hittable) {
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < opp2.length; i++) {
         if (opp2[i] === q) { opp2[i] = -1; captured = true; break; }
       }
+    } else if (nw === 25) {              // only reachable by a third or fourth colour
+      const i = opp2.indexOf(OPP_CELL25);
+      if (i >= 0) { opp2[i] = -1; captured = true; }
     }
     const dice2 = dice.slice();
     dice2[v - 1] = Math.max(dice2[v - 1] - 1, 0);
@@ -262,9 +298,24 @@
     return outs;
   })();
 
+  /** What an agent sees: its own pieces, the opponent's pieces in the frame the networks were
+   *  trained on, and the dice. With 3 or 4 players opp lists every opponent, 4 entries per colour
+   *  in turn order: a piece on loop cell c, counted from the mover's start, appears where a
+   *  2-player opponent on cell c would be. The agents then score moves against each colour
+   *  separately (ludo_rl/multi.py has the same code for the GPU). */
   function viewOf(game) {
-    const t = game.turn;
-    return { me: game.pos[t].slice(), opp: game.pos[1 - t].slice(), dice: game.diceCounts() };
+    const t = game.turn, n = game.players || 2;
+    if (n === 2) return { me: game.pos[t].slice(), opp: game.pos[1 - t].slice(), dice: game.diceCounts() };
+    const opp = [];
+    for (let k = 1; k < n; k++) {
+      const o = (t + k) % n;
+      for (const p of game.pos[o]) {
+        if (p < 0 || p > 50) { opp.push(p); continue; }
+        const c = (p + game.starts[o] - game.starts[t] + 52) % 52;
+        opp.push(c === 25 ? OPP_CELL25 : (c + 26) % 52);
+      }
+    }
+    return { me: game.pos[t].slice(), opp, dice: game.diceCounts(), players: n };
   }
 
   /** Engine action for move index a, using the first pending die with that value. */
@@ -299,11 +350,25 @@
       const enc = new Float32Array(ENC_DIM);
       return moves.map((a) => {
         const r = applyMove(view.me, view.opp, view.dice, a);
+        if (r.opp.length > 4) {
+          // 3-4 players: score the result against each opponent as a 2-player position, and
+          // multiply the policies (sum the logits): a move must look good against every rival.
+          // (Measured on the GPU: 33% wins against three heuristic bots, 25% if all opponents
+          // are merged into one; see docs/multiplayer.md.)
+          let s = 0;
+          for (let k = 0; k < r.opp.length; k += 4) s += this.actor.forward(encode(r.me, r.opp.slice(k, k + 4), r.dice, r.bonus, enc))[0];
+          return s;
+        }
         return this.actor.forward(encode(r.me, r.opp, r.dice, r.bonus, enc))[0];
       });
     }
 
     value(view) {
+      if (view.opp.length > 4) {          // 3-4 players: the average over rivals
+        let v = 0;
+        for (let k = 0; k < view.opp.length; k += 4) v += this.critic.forward(encode(view.me, view.opp.slice(k, k + 4), view.dice, false))[0];
+        return v / (view.opp.length / 4);
+      }
       return this.critic.forward(encode(view.me, view.opp, view.dice, false))[0];
     }
 
@@ -334,6 +399,11 @@
     }
 
     v(me, opp, dice, bonus) {
+      if (opp.length > 4) {               // 3-4 players: the average over rivals (the worst rival plays far worse)
+        let v = 0;
+        for (let k = 0; k < opp.length; k += 4) v += Math.tanh(this.net.forward(encode(me, opp.slice(k, k + 4), dice, bonus))[0]);
+        return v / (opp.length / 4);
+      }
       return Math.tanh(this.net.forward(encode(me, opp, dice, bonus))[0]);
     }
 
@@ -364,6 +434,7 @@
         return s;
       }
       if (legalMask(r.me, r.dice).some(Boolean)) return this.bestReply(r.me, r.opp, r.dice);
+      if (r.opp.length > 4) return own;  // 3-4 players: no single opponent reply to average over
       let s = 0;
       for (const [add, p] of ROLL_OUTCOMES) {
         const b = this.bestReply(r.opp, r.me, add);
@@ -388,9 +459,12 @@
     constructor() { this.kind = "heuristic"; }
     thinkGame(game, rng = Math.random) {
       const acts = game.actions();
-      const mine = game.pos[game.turn], theirs = game.pos[1 - game.turn];
+      const mine = game.pos[game.turn];
+      const safe = (game.players || 2) > 2 ? (x) => x > 50 || SAFE_CELLS.has(x) : (x) => SAFE.has(x);
       const dice = game.roll.length ? game.roll[0] : 0;
-      const oppLocs = theirs.filter((p) => p !== -1 && p <= 50).map((p) => (p <= 24 ? p + 26 : p - 26));
+      // opponents' track squares in the mover's frame (all opponents with 3-4 players)
+      const oppLocs = viewOf(game).opp.filter((p) => p === OPP_CELL25 || (p !== -1 && p <= 50))
+        .map((p) => (p === OPP_CELL25 ? 25 : p <= 24 ? p + 26 : p - 26));
       let best = -99999, bestA = acts[0];
       for (const a of acts) {
         const cur = mine[a.piece];
@@ -399,10 +473,10 @@
         else {
           const t = cur + dice;
           if (t === DESTINATION) s += 200;
-          if (oppLocs.includes(t) && !SAFE.has(t)) s += 150;
-          if (SAFE.has(t) && !SAFE.has(cur)) s += 50;
+          if (oppLocs.includes(t) && !safe(t)) s += 150;
+          if (safe(t) && !safe(cur)) s += 50;
           s += t * 0.5;
-          if (SAFE.has(cur) && !SAFE.has(t)) s -= 30;
+          if (safe(cur) && !safe(t)) s -= 30;
           if (oppLocs.some((op) => t - op > 0 && t - op <= 6)) s -= 20;
         }
         s += rng() * 2;
@@ -427,7 +501,7 @@
   }
 
   const api = {
-    DESTINATION, SAFE, Game, fairDie, ENC_DIM, encode, applyMove, legalMask, MLP, PolicyAgent, ValueAgent,
+    DESTINATION, SAFE, SAFE_CELLS, SEATINGS, OPP_CELL25, Game, raceLead, fairDie, ENC_DIM, encode, applyMove, legalMask, MLP, PolicyAgent, ValueAgent,
     HeuristicAgent, RandomAgent, makeAgent, viewOf, toAction, legalMoveIndices, moveInfo, ROLL_OUTCOMES,
   };
   root.LudoRL = api;

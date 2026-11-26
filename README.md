@@ -17,11 +17,16 @@ that runs 16,384 games at once on one RTX 5060 Ti.
 
 Open [`web/index.html`](web/index.html) by double-clicking it. It runs offline:
 the rules and the networks are ported to JavaScript and tested against the
-Python code. Play against any of the trained agents, or watch two of them play
-each other. A side panel
+Python code. Play against any of the trained agents, or watch them play each
+other, with 2, 3 or 4 players. A side panel
 shows the probability the agent gives each legal move, its own estimate of its
 winning chance, and how that estimate moved over the game. Details in
 [`web/README.md`](web/README.md).
+
+The networks were trained on two-player games. With 3 or 4 players each move is
+scored against every opponent separately, without retraining: PPO final wins
+47.9% of 3-player games and 33.4% of 4-player games against heuristic bots
+(fair shares 33% and 25%). See [3 and 4 players without retraining](docs/multiplayer.md).
 
 ## Results
 

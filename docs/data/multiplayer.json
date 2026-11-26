@@ -1,0 +1,457 @@
+[
+ {
+  "players": 2,
+  "agent": "ppo_final:merged",
+  "opponents": "heuristic",
+  "win": 0.758941650390625,
+  "fair": 0.5,
+  "captures_per_game": 3.9373779296875,
+  "games": 32768
+ },
+ {
+  "players": 2,
+  "agent": "ppo_512x3:merged",
+  "opponents": "heuristic",
+  "win": 0.760162353515625,
+  "fair": 0.5,
+  "captures_per_game": 3.997772216796875,
+  "games": 32768
+ },
+ {
+  "players": 2,
+  "agent": "ppo_pilot:merged",
+  "opponents": "heuristic",
+  "win": 0.746490478515625,
+  "fair": 0.5,
+  "captures_per_game": 3.912200927734375,
+  "games": 32768
+ },
+ {
+  "players": 2,
+  "agent": "td_value:merged",
+  "opponents": "heuristic",
+  "win": 0.707061767578125,
+  "fair": 0.5,
+  "captures_per_game": 3.701446533203125,
+  "games": 32768
+ },
+ {
+  "players": 2,
+  "agent": "ppo_final:merged",
+  "opponents": "random",
+  "win": 0.963134765625,
+  "fair": 0.5,
+  "captures_per_game": 4.912994384765625,
+  "games": 32768
+ },
+ {
+  "players": 2,
+  "agent": "ppo_512x3:merged",
+  "opponents": "random",
+  "win": 0.964263916015625,
+  "fair": 0.5,
+  "captures_per_game": 4.910614013671875,
+  "games": 32768
+ },
+ {
+  "players": 2,
+  "agent": "ppo_pilot:merged",
+  "opponents": "random",
+  "win": 0.96331787109375,
+  "fair": 0.5,
+  "captures_per_game": 4.901947021484375,
+  "games": 32768
+ },
+ {
+  "players": 2,
+  "agent": "td_value:merged",
+  "opponents": "random",
+  "win": 0.95758056640625,
+  "fair": 0.5,
+  "captures_per_game": 4.603607177734375,
+  "games": 32768
+ },
+ {
+  "players": 2,
+  "agent": "heuristic",
+  "opponents": "random",
+  "win": 0.888153076171875,
+  "fair": 0.5,
+  "captures_per_game": 3.52764892578125,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_final:merged",
+  "opponents": "heuristic",
+  "win": 0.416778564453125,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 12.16253662109375,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_final:experts",
+  "opponents": "heuristic",
+  "win": 0.478668212890625,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 12.0352783203125,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_512x3:merged",
+  "opponents": "heuristic",
+  "win": 0.393310546875,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 12.27557373046875,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_512x3:experts",
+  "opponents": "heuristic",
+  "win": 0.485809326171875,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 12.084136962890625,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_pilot:merged",
+  "opponents": "heuristic",
+  "win": 0.425048828125,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 11.94732666015625,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_pilot:experts",
+  "opponents": "heuristic",
+  "win": 0.47735595703125,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 11.968902587890625,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "td_value:merged",
+  "opponents": "heuristic",
+  "win": 0.39404296875,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 11.61749267578125,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "td_value:experts",
+  "opponents": "heuristic",
+  "win": 0.352447509765625,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 11.73388671875,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "td_value:experts_mean",
+  "opponents": "heuristic",
+  "win": 0.458984375,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 11.682220458984375,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_final:merged",
+  "opponents": "random",
+  "win": 0.875518798828125,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 11.318878173828125,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_final:experts",
+  "opponents": "random",
+  "win": 0.89617919921875,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 11.10125732421875,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_512x3:merged",
+  "opponents": "random",
+  "win": 0.871826171875,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 11.29901123046875,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_512x3:experts",
+  "opponents": "random",
+  "win": 0.894775390625,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 11.067291259765625,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_pilot:merged",
+  "opponents": "random",
+  "win": 0.871429443359375,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 11.14715576171875,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "ppo_pilot:experts",
+  "opponents": "random",
+  "win": 0.890716552734375,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 11.022735595703125,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "td_value:merged",
+  "opponents": "random",
+  "win": 0.8734130859375,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 10.868438720703125,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "td_value:experts",
+  "opponents": "random",
+  "win": 0.86529541015625,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 10.7886962890625,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "td_value:experts_mean",
+  "opponents": "random",
+  "win": 0.892303466796875,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 10.826934814453125,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "heuristic",
+  "opponents": "random",
+  "win": 0.8280029296875,
+  "fair": 0.3333333333333333,
+  "captures_per_game": 9.13385009765625,
+  "games": 32768
+ },
+ {
+  "players": 3,
+  "agent": "mixed table",
+  "seats": [
+   "ppo_final:experts",
+   "ppo_final:merged",
+   "heuristic"
+  ],
+  "win": [
+   0.4234619140625,
+   0.349090576171875,
+   0.227447509765625
+  ],
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_final:merged",
+  "opponents": "heuristic",
+  "win": 0.2484130859375,
+  "fair": 0.25,
+  "captures_per_game": 24.391387939453125,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_final:experts",
+  "opponents": "heuristic",
+  "win": 0.333740234375,
+  "fair": 0.25,
+  "captures_per_game": 24.55108642578125,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_512x3:merged",
+  "opponents": "heuristic",
+  "win": 0.2227783203125,
+  "fair": 0.25,
+  "captures_per_game": 24.483642578125,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_512x3:experts",
+  "opponents": "heuristic",
+  "win": 0.337890625,
+  "fair": 0.25,
+  "captures_per_game": 24.551361083984375,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_pilot:merged",
+  "opponents": "heuristic",
+  "win": 0.26190185546875,
+  "fair": 0.25,
+  "captures_per_game": 24.059906005859375,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_pilot:experts",
+  "opponents": "heuristic",
+  "win": 0.330108642578125,
+  "fair": 0.25,
+  "captures_per_game": 24.44622802734375,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "td_value:merged",
+  "opponents": "heuristic",
+  "win": 0.239837646484375,
+  "fair": 0.25,
+  "captures_per_game": 23.7220458984375,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "td_value:experts",
+  "opponents": "heuristic",
+  "win": 0.189605712890625,
+  "fair": 0.25,
+  "captures_per_game": 24.3092041015625,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "td_value:experts_mean",
+  "opponents": "heuristic",
+  "win": 0.328582763671875,
+  "fair": 0.25,
+  "captures_per_game": 24.077850341796875,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_final:merged",
+  "opponents": "random",
+  "win": 0.78814697265625,
+  "fair": 0.25,
+  "captures_per_game": 19.35028076171875,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_final:experts",
+  "opponents": "random",
+  "win": 0.835968017578125,
+  "fair": 0.25,
+  "captures_per_game": 19.20751953125,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_512x3:merged",
+  "opponents": "random",
+  "win": 0.779388427734375,
+  "fair": 0.25,
+  "captures_per_game": 19.438232421875,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_512x3:experts",
+  "opponents": "random",
+  "win": 0.8359375,
+  "fair": 0.25,
+  "captures_per_game": 19.218719482421875,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_pilot:merged",
+  "opponents": "random",
+  "win": 0.78289794921875,
+  "fair": 0.25,
+  "captures_per_game": 19.178741455078125,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "ppo_pilot:experts",
+  "opponents": "random",
+  "win": 0.82879638671875,
+  "fair": 0.25,
+  "captures_per_game": 19.0894775390625,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "td_value:merged",
+  "opponents": "random",
+  "win": 0.790191650390625,
+  "fair": 0.25,
+  "captures_per_game": 18.9793701171875,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "td_value:experts",
+  "opponents": "random",
+  "win": 0.77667236328125,
+  "fair": 0.25,
+  "captures_per_game": 19.113037109375,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "td_value:experts_mean",
+  "opponents": "random",
+  "win": 0.843353271484375,
+  "fair": 0.25,
+  "captures_per_game": 18.8101806640625,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "heuristic",
+  "opponents": "random",
+  "win": 0.78790283203125,
+  "fair": 0.25,
+  "captures_per_game": 16.58935546875,
+  "games": 32768
+ },
+ {
+  "players": 4,
+  "agent": "mixed table",
+  "seats": [
+   "ppo_final:experts",
+   "ppo_final:merged",
+   "heuristic",
+   "random"
+  ],
+  "win": [
+   0.420074462890625,
+   0.295257568359375,
+   0.268341064453125,
+   0.016326904296875
+  ],
+  "games": 32768
+ }
+]
