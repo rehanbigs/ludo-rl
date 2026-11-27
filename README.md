@@ -17,8 +17,9 @@ that runs 16,384 games at once on one RTX 5060 Ti.
 
 Open [`web/index.html`](web/index.html) by double-clicking it. It runs offline:
 the rules and the networks are ported to JavaScript and tested against the
-Python code. Play against any of the trained agents, or watch them play each
-other, with 2, 3 or 4 players. A side panel
+Python code. Play against the two PPO agents, one trained for two-player games
+and one for 2-4 players, or watch them play each other, with 2, 3 or 4 players.
+A side panel
 shows the probability the agent gives each legal move, its own estimate of its
 winning chance, and how that estimate moved over the game. Details in
 [`web/README.md`](web/README.md).
@@ -53,6 +54,9 @@ The two PPO models are within each other's error bars. `ppo_final` is the
 smaller one (0.8 MB against 4.8 MB), so it is the one to ship.
 
 ## How the agent was trained
+
+What each network reads and outputs, layer by layer, and every training term
+explained: [How the PPO agents work](docs/architecture.md).
 
 ### The training loop
 
@@ -294,6 +298,8 @@ WSL shuts down.
 | `ppo_final.pt` | Final agent, PPO 256×2, 425M decisions |
 | `ppo_512x3.pt` | Same recipe with a 512×3 network, equal strength |
 | `ppo_gpu_pilot.pt` | The 36-minute pilot run |
+| `ppo_multi.pt` | One network for 2, 3 and 4 players, fine-tuned from `ppo_final` (the web player's default) |
+| `ppo_full4.pt` | Experiment: 4 players only, sees the whole table, trained from random weights; level with `ppo_multi` |
 | `td_value_pilot.pt` | TD(λ) afterstate value network, best used with `search:` |
 | `ppo82_league.pt`, `ppo82_finetuned_m2.pt`, `ppo37_*.pt` | Notebook-era models, converted |
 

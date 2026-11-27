@@ -198,7 +198,7 @@ class MultiAgent:
 
     def __init__(self, model, mode="experts", greedy=True):
         self.model, self.mode, self.greedy = model, mode, greedy
-        self.policy = model.kind in ("afterstate", "seated")
+        self.policy = model.kind in ("afterstate", "seated", "full4")
 
     def _net(self, enc):
         if self.policy:
@@ -207,7 +207,7 @@ class MultiAgent:
 
     @torch.no_grad()
     def act(self, me, rivals, dice, mask):
-        if self.model.kind == "seated":            # learned: no combination rule needed
+        if self.model.kind in ("seated", "full4"):  # learned: no combination rule needed
             riv, present = pad_rivals(rivals)
             out = self.model.logits(me, riv, present, dice, mask)
             if self.greedy:

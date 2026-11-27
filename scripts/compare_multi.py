@@ -36,6 +36,7 @@ def main():
     ap.add_argument("--m2-games", type=int, default=2000, help="games per Milestone 2 process")
     ap.add_argument("--m2-procs", type=int, default=5, help="Milestone 2 processes per model")
     ap.add_argument("--m2-only", action="store_true", help="skip the GPU games")
+    ap.add_argument("--players", type=int, nargs="+", default=[2, 3, 4], help="player counts for the GPU games")
     ap.add_argument("rest", nargs="*", help="name=<run name>")
     args = ap.parse_args()
     name = next((a.split("=", 1)[1] for a in args.rest if a.startswith("name=")), "compare")
@@ -67,7 +68,7 @@ def main():
 
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     torch.manual_seed(0)
-    for n in () if args.m2_only else (2, 3, 4):
+    for n in () if args.m2_only else args.players:
         gpu_games(n, args, dev, results, say)
     m2_results(m2, results, say)
     (out / "results.json").write_text(json.dumps(results, indent=1))

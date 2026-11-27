@@ -40,15 +40,21 @@ from torch.distributions import Categorical  # noqa: E402
 from ludo_rl.afterstate import AfterstateActorCritic  # noqa: E402
 from ludo_rl.multi import (MAX_RIVALS, MultiAgent, SeatedActorCritic, VecLudoN, heuristic_multi, pad_rivals,  # noqa: E402
                            play, potential_multi)
+from ludo_rl.full4 import FullActorCritic, potential_true4  # noqa: E402
 from ludo_rl.resume import save_resume  # noqa: E402
 
-SELF, POOL, HEUR, RAND = 0, 1, 2, 3
+SELF, POOL, HEUR, RAND, REF = 0, 1, 2, 3, 4
+KINDS = ("self", "pool", "heuristic", "random", "reference")
+ARCHS = {"seated": SeatedActorCritic, "full4": FullActorCritic}
 
 
 @dataclass
 class Config:
     name: str = "multi_ft"
-    init_from: str = "models/ppo_final.pt"
+    init_from: str = "models/ppo_final.pt"   # or "scratch": random weights of ``arch``
+    arch: str = "seated"                       # seated (2-4 players) | full4 (4 players, whole table)
+    hidden: int = 256                          # size of a network trained from scratch
+    layers: int = 2
     reference: str | None = None
     minutes: float = 30.0
     min_minutes: float = 60.0
@@ -67,8 +73,10 @@ class Config:
     max_grad_norm: float = 1.0
     target_kl: float = 0.02
     entropy: float = 0.002
+    entropy_final: float | None = None         # linear schedule over the budget (None: constant)
     shaping: float = 0.5
     seat_mix: dict = field(default_factory=lambda: {"self": 0.6, "pool": 0.2, "heuristic": 0.15, "random": 0.05})
+    # "reference" seats are played by the --reference model
     pool_every: int = 10
     pool_size: int = 32
     pool_refresh: int = 5
@@ -90,10 +98,10 @@ class Rollouts:
 
     def __init__(self, cfg: Config, device):
         self.cfg, self.dev = cfg, device
-        self.groups = [VecLudoN(n, p, device) for p, n in sorted(cfg.envs.items())]
+        self.groups = [VecLudoN(n, p, device) for p, n in sorted(cfg.envs.items()) if n > 0]
         self.N = sum(g.n for g in self.groups)
         self.players = torch.cat([torch.full((g.n,), g.players, device=device) for g in self.groups])
-        w = torch.tensor([cfg.seat_mix.get(k, 0.0) for k in ("self", "pool", "heuristic", "random")], device=device)
+        w = torch.tensor([cfg.seat_mix.get(k, 0.0) for k in KINDS], device=device)
         self.mix = w / w.sum()
         self.ar = torch.arange(self.N, device=device)
         self.seat_kind = torch.full((self.N, 4), SELF, dtype=torch.long, device=device)
@@ -137,7 +145,7 @@ class Rollouts:
         self._assign(fin)
 
 
-def collect(R: Rollouts, model, pool_net, has_pool, cfg: Config, buf):
+def collect(R: Rollouts, model, pool_net, has_pool, cfg: Config, buf, ref=None):
     T, dev, ar = cfg.rollout_len, R.dev, R.ar
     for k in ("rew", "done", "complete", "logp", "val"):
         buf[k].zero_()
@@ -162,6 +170,9 @@ def collect(R: Rollouts, model, pool_net, has_pool, cfg: Config, buf):
             if pi.numel():
                 net = pool_net if has_pool else model
                 a[pi] = Categorical(logits=net.logits(me[pi], riv[pi], pres[pi], dice[pi], mask[pi])).sample()
+            fi = (has & (kind == REF)).nonzero(as_tuple=True)[0]
+            if fi.numel():
+                a[fi] = Categorical(logits=(ref if ref is not None else model).logits(me[fi], riv[fi], pres[fi], dice[fi], mask[fi])).sample()
         hi = (has & (kind == HEUR)).nonzero(as_tuple=True)[0]
         if hi.numel():
             a[hi] = heuristic_multi(me[hi], riv[hi], mask[hi])
@@ -169,7 +180,7 @@ def collect(R: Rollouts, model, pool_net, has_pool, cfg: Config, buf):
         if ri.numel():
             a[ri] = torch.multinomial(mask[ri].float(), 1).squeeze(1)
 
-        phi = potential_multi(me, riv, pres)
+        phi = potential_true4(me, riv) if model.kind == "full4" else potential_multi(me, riv, pres)
         prev = R.last[ar, turn]
         close = learner & (prev >= 0)
         pc = prev.clamp(min=0)
@@ -214,7 +225,8 @@ def gae(buf, cfg: Config, N, dev):
     return adv, adv + buf["val"], ok_all
 
 
-def ppo_update(model, opt, cfg: Config, buf, dev, N):
+def ppo_update(model, opt, cfg: Config, buf, dev, N, ent_coef=None):
+    ent_coef = cfg.entropy if ent_coef is None else ent_coef
     adv, ret, ok = gae(buf, cfg, N, dev)
     idx = ok.flatten().nonzero().squeeze(1)
     keys = ("me", "riv", "pres", "dice", "mask", "act", "logp", "val")
@@ -236,7 +248,7 @@ def ppo_update(model, opt, cfg: Config, buf, dev, N):
             ratio = lr_.exp()
             pg = -torch.min(ratio * a, ratio.clamp(1 - cfg.clip, 1 + cfg.clip) * a).mean()
             vl = 0.5 * (v - data["ret"][j]).pow(2).mean()
-            loss = pg + cfg.value_coef * vl - cfg.entropy * ent.mean()
+            loss = pg + cfg.value_coef * vl - ent_coef * ent.mean()
             opt.zero_grad(set_to_none=True)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
@@ -255,15 +267,17 @@ def ppo_update(model, opt, cfg: Config, buf, dev, N):
 
 def save(path, model, meta):
     tmp = Path(str(path) + ".tmp")
-    torch.save({"kind": "seated", "model_args": {"hidden": model.hidden, "layers": model.layers},
+    torch.save({"kind": model.kind, "model_args": {"hidden": model.hidden, "layers": model.layers},
                 "state_dict": {k: v.detach().cpu() for k, v in model.state_dict().items()}, "meta": meta}, tmp)
     os.replace(tmp, path)
 
 
-def load_model(path, dev):
+def load_model(path, dev, cfg: Config | None = None):
+    if path == "scratch":
+        return ARCHS[cfg.arch](cfg.hidden, cfg.layers).to(dev)
     ck = torch.load(path, map_location=dev, weights_only=False)
-    if ck["kind"] == "seated":                         # continue a multiplayer model
-        m = SeatedActorCritic(**ck["model_args"]).to(dev)
+    if ck["kind"] in ARCHS:                            # continue a multiplayer model
+        m = ARCHS[ck["kind"]](**ck["model_args"]).to(dev)
         m.load_state_dict(ck["state_dict"])
         return m
     base = AfterstateActorCritic(**ck["model_args"])   # start from a 2-player model
@@ -271,14 +285,14 @@ def load_model(path, dev):
     return SeatedActorCritic.from_2p(base).to(dev)
 
 
-def evaluate(model, ref, games, dev):
+def evaluate(model, ref, games, dev, players=(2, 3, 4)):
     """Win rates: vs heuristic bots ("h2".."h4") and at tables full of the reference ("r3", "r4")."""
     model.eval()
     ag = MultiAgent(model)
-    res = {f"h{p}": play([ag] + ["heuristic"] * (p - 1), p, games, dev)[0][0] for p in (2, 3, 4)}
+    res = {f"h{p}": play([ag] + ["heuristic"] * (p - 1), p, games, dev)[0][0] for p in players}
     if ref is not None:
         rg = MultiAgent(ref)
-        for p in (3, 4):
+        for p in (q for q in players if q > 2):
             res[f"r{p}"] = play([ag] + [rg] * (p - 1), p, games, dev)[0][0]
     model.train()
     return res
@@ -298,9 +312,10 @@ def train(cfg: Config):
     torch.manual_seed(cfg.seed); random.seed(cfg.seed)
     run = Path(cfg.runs_dir) / cfg.name
     run.mkdir(parents=True, exist_ok=True)
-    model = load_model(cfg.init_from, dev)
+    model = load_model(cfg.init_from, dev, cfg)
     ref = load_model(cfg.reference, dev).eval() if cfg.reference else None
-    pool_net = SeatedActorCritic(model.hidden, model.layers).to(dev).eval()
+    pool_net = type(model)(model.hidden, model.layers).to(dev).eval()
+    players = tuple(p for p, n in sorted(cfg.envs.items()) if n > 0)
     opt = torch.optim.Adam(model.parameters(), lr=cfg.lr, eps=1e-5)
     state = {"update": 0, "samples": 0, "elapsed": 0.0, "best": -1.0, "best_at": 0.0, "hist": [], "pool": []}
     if (run / "resume.pt").exists():
@@ -336,7 +351,7 @@ def train(cfg: Config):
         save_resume(run, model, opt, state)
 
     def check():
-        e = evaluate(model, ref, cfg.eval_games, dev)
+        e = evaluate(model, ref, cfg.eval_games, dev, players)
         rec = {"update": state["update"], "minutes": round(minutes(), 2), "samples": state["samples"], "eval": e, "score": score(e)}
         state["hist"].append(rec)
         (run / "history.json").write_text(json.dumps(state["hist"], indent=1))
@@ -364,10 +379,11 @@ def train(cfg: Config):
         lr = cfg.lr if frac < start else cfg.lr * (1 - (1 - cfg.lr_final_frac) * (frac - start) / cfg.decay_frac)
         for g in opt.param_groups:
             g["lr"] = lr
+        ent = cfg.entropy if cfg.entropy_final is None else cfg.entropy + (cfg.entropy_final - cfg.entropy) * min(frac, 1.0)
         model.eval()
-        collect(R, model, pool_net, has_pool, cfg, buf)
+        collect(R, model, pool_net, has_pool, cfg, buf, ref)
         model.train()
-        st = ppo_update(model, opt, cfg, buf, dev, N)
+        st = ppo_update(model, opt, cfg, buf, dev, N, ent)
         state["update"] += 1
         state["samples"] += st["samples"]
         u = state["update"]
@@ -402,7 +418,14 @@ def main(argv=None):
     ap.add_argument("--min-minutes", type=float, default=60.0)
     ap.add_argument("--patience", type=float, default=40.0, help="minutes without a new best before stopping")
     ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--decay-frac", type=float, default=0.3, help="share of the budget over which the learning rate falls (1 = from the start)")
     ap.add_argument("--epochs", type=int, default=4, help="passes over each batch of games")
+    ap.add_argument("--arch", choices=sorted(ARCHS), default="seated", help="network for --init-from scratch")
+    ap.add_argument("--hidden", type=int, default=256)
+    ap.add_argument("--layers", type=int, default=2)
+    ap.add_argument("--entropy", type=float, default=0.002)
+    ap.add_argument("--entropy-final", type=float, help="entropy weight at the end of the budget (linear)")
+    ap.add_argument("--seat-mix", help="e.g. self=0.5,pool=0.2,reference=0.15,heuristic=0.1,random=0.05")
     ap.add_argument("overrides", nargs="*", help="name=<run> (as passed by scripts/supervise.sh)")
     a = ap.parse_args(argv)
     name = a.name
@@ -413,7 +436,12 @@ def main(argv=None):
         name = v
     cfg = Config(minutes=a.minutes, name=name, eval_games=a.eval_games, init_from=a.init_from, reference=a.reference,
                  eval_minutes=a.eval_minutes, min_minutes=a.min_minutes, patience_minutes=a.patience, lr=a.lr,
-                 epochs=a.epochs)
+                 epochs=a.epochs, arch=a.arch, hidden=a.hidden, layers=a.layers, entropy=a.entropy,
+                 entropy_final=a.entropy_final, decay_frac=a.decay_frac)
+    if a.seat_mix:
+        cfg.seat_mix = {k: float(v) for k, v in (kv.split("=") for kv in a.seat_mix.split(","))}
+        if set(cfg.seat_mix) - set(KINDS):
+            raise SystemExit(f"--seat-mix: kinds are {KINDS}")
     if a.envs:
         cfg.envs = {2: a.envs[0], 3: a.envs[1], 4: a.envs[2]}
     train(cfg)
