@@ -5,7 +5,7 @@ colorTo: yellow
 sdk: static
 app_file: index.html
 pinned: false
-short_description: Play Ludo against reinforcement-learning agents (2-4 players)
+short_description: Play Ludo against PPO agents, 2 to 4 players
 ---
 
 # Ludo RL in the browser
