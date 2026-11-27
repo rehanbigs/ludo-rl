@@ -34,7 +34,7 @@ console.log(`engine: ${fx.games.length} games with 3 and 4 players, ${steps} ste
 
 // 2. views and move scores
 const ppo = L.makeAgent(globalThis.LUDO_MODELS.ppo_final);
-const td = L.makeAgent({ ...globalThis.LUDO_MODELS.td_search, search: false });
+const td = globalThis.LUDO_MODELS.td_search ? L.makeAgent({ ...globalThis.LUDO_MODELS.td_search, search: false }) : null;
 const seated = globalThis.LUDO_MODELS.ppo_multi ? L.makeAgent(globalThis.LUDO_MODELS.ppo_multi) : null;
 let worstP = 0, worstV = 0, worstS = 0, n = 0, ns = 0;
 for (const st of fx.states) {
@@ -48,7 +48,7 @@ for (const st of fx.states) {
   const s = ppo.scores(view, st.moves);
   st.moves.forEach((a, i) => {
     worstP = Math.max(worstP, Math.abs(s[i] - st.ppo[i]));
-    worstV = Math.max(worstV, Math.abs(td.moveValue(view, a) - st.td[i]));
+    if (td) worstV = Math.max(worstV, Math.abs(td.moveValue(view, a) - st.td[i]));
     n++;
   });
   if (seated && st.seated) {
@@ -64,6 +64,7 @@ if (fx.states.some((st) => st.seated)) {
   console.log(`ppo_multi (2-4 players): ${ns} move scores, values and attention, worst abs difference ${worstS.toExponential(2)}`);
 }
 check(worstP < 1e-3 && worstV < 1e-3, `scores differ: policy ${worstP}, value ${worstV}`);
-console.log(`scores: ${fx.states.length} positions, ${n} moves, worst abs difference policy ${worstP.toExponential(2)}, value ${worstV.toExponential(2)}`);
+console.log(`scores: ${fx.states.length} positions, ${n} moves, worst abs difference policy ${worstP.toExponential(2)}` +
+  (td ? `, value ${worstV.toExponential(2)}` : " (no value model in web/models)"));
 if (failures) { console.error(`${failures} failures`); process.exit(1); }
 console.log("3- and 4-player parity checks passed");

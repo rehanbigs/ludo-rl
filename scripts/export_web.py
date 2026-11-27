@@ -26,15 +26,14 @@ from ludo_rl.train_td import AfterstateValue  # noqa: E402
 
 WEB = ROOT / "web"
 
-# id, checkpoint, display name, one-line description, win rate vs Milestone 2 (reference engine)
+# id, checkpoint, name, description, win rate against heuristic bots in every other seat by player count
+# (GPU engine, 32,768 games each; docs/data/multiplayer.json)
 MODELS = [
-    ("ppo_final", "models/ppo_final.pt", "PPO final", "Policy trained on 425M decisions", 0.795),
-    ("td_search", "models/td_value_pilot.pt", "TD(λ) + lookahead", "Value network, looks one roll ahead", 0.789),
-    ("ppo_512x3", "models/ppo_512x3.pt", "PPO 512×3", "Larger network, same recipe", 0.771),
-    ("ppo_pilot", "models/ppo_gpu_pilot.pt", "PPO pilot", "36 minutes of training", 0.768),
+    ("ppo_final", "models/ppo_final.pt", "PPO · 2 players", "Trained on two-player games, 425M decisions",
+     {2: 0.759, 3: 0.483, 4: 0.331}),
 ]
-# fine-tuned for 2-4 players (ludo_rl/train_multi.py); its Milestone 2 rate is filled in after evaluation
-MULTI_MODEL = ("ppo_multi", "models/ppo_multi.pt", "PPO 2–4 players", "PPO final fine-tuned on 2-4 player games", None)
+MULTI_MODEL = ("ppo_multi", "models/ppo_multi.pt", "PPO · multiplayer", "Trained on 2, 3 and 4 player games",
+               {2: 0.766, 3: 0.555, 4: 0.433})
 
 
 def load(path):
@@ -84,13 +83,13 @@ def _set_head(h):
             "mix": pack([_lin(h.mix[0]), _lin(h.mix[2])])}
 
 
-def export_models(multi_rate=None):
+def export_models():
     (WEB / "models").mkdir(parents=True, exist_ok=True)
     index = []
     nets = {}
     models = list(MODELS)
     if (ROOT / MULTI_MODEL[1]).exists():
-        models.insert(0, MULTI_MODEL[:4] + (multi_rate,))
+        models.insert(0, MULTI_MODEL)
     for mid, path, name, desc, wr in models:
         kind, m = load(path)
         if kind == "seated":
@@ -103,15 +102,15 @@ def export_models(multi_rate=None):
         js = f"(globalThis.LUDO_MODELS = globalThis.LUDO_MODELS || {{}})[{json.dumps(mid)}] = {json.dumps(body)};\n"
         (WEB / "models" / f"{mid}.js").write_text(js)
         size = (WEB / "models" / f"{mid}.js").stat().st_size
-        index.append({"id": mid, "name": name, "description": desc, "vsMilestone2": wr, "kind": body["kind"],
+        index.append({"id": mid, "name": name, "description": desc, "vsHeuristic": wr, "kind": body["kind"],
                       "file": f"models/{mid}.js", "bytes": size})
         nets[mid] = (kind, m)
         print(f"{mid}: {size / 1e6:.2f} MB")
     index += [
         {"id": "heuristic", "name": "Heuristic bot", "description": "Hand-written rules: finish, capture, enter, run",
-         "vsMilestone2": 0.511, "kind": "heuristic"},
-        {"id": "random", "name": "Random", "description": "Any legal move, uniformly", "vsMilestone2": 0.149,
-         "kind": "random"},
+         "vsHeuristic": None, "kind": "heuristic"},
+        {"id": "random", "name": "Random", "description": "Any legal move, uniformly",
+         "vsHeuristic": {2: 0.112, 3: 0.033, 4: 0.016}, "kind": "random"},
     ]
     return index, nets
 
@@ -217,8 +216,8 @@ def main():
     import argparse
 
     ap = argparse.ArgumentParser()
-    ap.add_argument("--multi-rate", type=float, help="ppo_multi's measured win rate vs Milestone 2")
-    index, nets = export_models(ap.parse_args().multi_rate)
+    ap.parse_args()
+    index, nets = export_models()
     nets = {k: v for k, v in nets.items() if v[0] != "seated"}      # the 2-player fixtures cover the others
     (WEB / "data").mkdir(parents=True, exist_ok=True)
     data = {"models": index, "board": export_board()}

@@ -38,11 +38,18 @@
     },
     watch: {
       red: stored("watch.red", stored("red", "ppo_multi")),
-      green: stored("watch.green", "ppo_final"),
-      yellow: stored("watch.yellow", stored("yellow", "td_search")),
+      green: stored("watch.green", "heuristic"),
+      yellow: stored("watch.yellow", stored("yellow", "ppo_final")),
       blue: stored("watch.blue", "heuristic"),
     },
   };
+  const DEFAULT_PICK = { play: { green: "ppo_multi", yellow: "ppo_multi", blue: "ppo_multi" },
+    watch: { red: "ppo_multi", green: "heuristic", yellow: "ppo_final", blue: "heuristic" } };
+  for (const mode of Object.keys(picks)) {               // choices saved for models this page no longer has
+    for (const c of Object.keys(picks[mode])) {
+      if (!DATA.models.some((m) => m.id === picks[mode][c])) picks[mode][c] = DEFAULT_PICK[mode][c];
+    }
+  }
   const save = (k) => localStorage.setItem(`ludo.${k}`, settings[k]);
   const zero = () => [0, 0, 0, 0, 0, 0];
   // wins per colour for the session, dice per colour for the current game; one record per mode and player count
@@ -825,6 +832,11 @@
   function onPrimary() {
     if (!game) return;
     if (phase === "over") return newGame();
+    if (phase === "ready") {                                 // agents only: start when asked
+      setPrimary(true, "Pause");
+      runTurn();
+      return;
+    }
     if (watching()) {
       paused = !paused;
       setPrimary(true, paused ? "Resume" : "Pause");
@@ -868,6 +880,9 @@
     const colors = agentColors();
     if (!colors.includes(settings.assign)) settings.assign = colors[colors.length > 1 && !watching() ? 1 : 0] || colors[0];
     $("players-title").textContent = colors.length > 1 ? "Agents" : "Opponent";
+    const n = Number(settings.players);
+    $("rate-meta").textContent = `vs ${n - 1} heuristic bot${n > 2 ? "s" : ""}`;
+    $("rate-meta").title = `Win rate against heuristic bots in every other seat, ${n} players (fair share ${Math.round(100 / n)}%)`;
     renderAssign(colors);
     for (const m of DATA.models) {
       const b = document.createElement("button");
@@ -875,7 +890,7 @@
       b.setAttribute("role", "radio");
       b.setAttribute("aria-checked", String(m.id === picks[settings.mode][settings.assign]));
       b.innerHTML = `<span class="opponent-name"><span class="opponent-marks"></span><span class="label"></span></span>` +
-        `<span class="opponent-rate">${(m.vsMilestone2 * 100).toFixed(1)}%</span><span class="opponent-desc"></span>`;
+        `<span class="opponent-rate">${rateOf(m, n)}</span><span class="opponent-desc"></span>`;
       b.querySelector(".label").textContent = m.name;
       b.querySelector(".opponent-desc").textContent = m.description;
       const marks = b.querySelector(".opponent-marks");
@@ -898,6 +913,12 @@
       });
       box.appendChild(b);
     }
+  }
+
+  /** Win rate against heuristic bots at an n-player table, as shown next to each model. */
+  function rateOf(m, n) {
+    const r = m.vsHeuristic && m.vsHeuristic[n];
+    return r == null ? "–" : `${(r * 100).toFixed(1)}%`;
   }
 
   /** The colour the opponent list assigns a model to: one button per agent colour. */
@@ -1001,7 +1022,7 @@
     renderOpponents();
     renderStarter();
     renderPlayers();
-    setPrimary(false, watching() ? "Pause" : "Roll");
+    setPrimary(false, watching() ? "Start" : "Roll");
     $("log").innerHTML = "";
     decisions.length = 0;
     viewing = null;
@@ -1042,7 +1063,12 @@
       ? (n > 2 && !calibrated() ? "Agents trained for two players score each move against every rival. Click a point to see a decision" : "Fills in as the agents play. The dashed line is a fair share. Click a point to see a decision")
       : "This opponent does not estimate its chances";
     drawChart();
-    if (watching()) setPrimary(true, "Pause");
+    if (watching()) {                                         // nothing moves until Start is pressed
+      phase = "ready";
+      setStatus("Ready", "Press Start to watch the agents play");
+      setPrimary(true, "Start");
+      return;
+    }
     runTurn();
   }
 
@@ -1060,7 +1086,7 @@
     document.addEventListener("keydown", (e) => {
       if (e.target.closest && e.target.closest("input, textarea")) return;
       const onControl = e.target.closest && e.target.closest(".piece, .opponent, .segmented, .die, .log-open, .link, #new-game");
-      if ((e.key === " " || e.key === "Enter") && !onControl && (phase === "human-roll" || phase === "over" || watching())) {
+      if ((e.key === " " || e.key === "Enter") && !onControl && (phase === "human-roll" || phase === "over" || phase === "ready" || watching())) {
         e.preventDefault();
         onPrimary();
       }
